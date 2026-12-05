@@ -57,7 +57,9 @@ from auto_ontology.server.semantic_compilation.router import (  # noqa: E402
 from auto_ontology.server.users.router import router as users_router  # noqa: E402
 from auto_ontology.server.tags.router import router as tags_router  # noqa: E402
 from auto_ontology.server.terms.router import router as terms_router  # noqa: E402
+from auto_ontology.server.commands.router import router as commands_router  # noqa: E402
 from auto_ontology.server.documents.router import router as documents_router  # noqa: E402
+from auto_ontology.server.document_files.router import router as document_files_router  # noqa: E402
 from auto_ontology.server.entities.router import router as entities_router  # noqa: E402
 from auto_ontology.server.search.router import router as search_router  # noqa: E402
 from auto_ontology.server.sources.router import router as sources_router  # noqa: E402
@@ -161,9 +163,11 @@ def create_app() -> FastAPI:
     app.include_router(terms_router, prefix="/api", tags=["terms"])
     app.include_router(entities_router, prefix="/api", tags=["entities"])
     app.include_router(documents_router, prefix="/api", tags=["documents"])
+    app.include_router(document_files_router, prefix="/api", tags=["documents"])
     app.include_router(search_router, prefix="/api", tags=["search"])
     app.include_router(sources_router, prefix="/api", tags=["sources"])
     app.include_router(graph_router, prefix="/api", tags=["graph"])
+    app.include_router(commands_router, prefix="/api", tags=["commands"])
 
     # Last, so every API route matches before the UI's catch-all mount. The
     # directory exists in the image (the Vite build writes it), not in a

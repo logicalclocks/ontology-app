@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 
 from auto_ontology.documents.reader import MAX_BYTES
-from auto_ontology.documents.sources import DatasetFiles, FileInfo, too_large
+from auto_ontology.documents.sources import DatasetFiles, FileInfo, Keep, too_large
 from auto_ontology.hopsworks.tests import alias_fakes
 
 
@@ -137,6 +137,8 @@ class FeatureStore(alias_fakes.FeatureStore):
         return found if found is None or getattr(found, "saved", True) else None
 
     def sql(self, query: str, dataframe_type: str, online: bool) -> pd.DataFrame:
+        """The rows as the online table answers: a ``timestamp`` in whole
+        seconds, the fraction cut, without a zone (UTC)."""
         assert online and dataframe_type == "pandas"
         self.queries.append(query)
         (table,) = re.findall(r"FROM `(\w+)_1`", query)
@@ -144,7 +146,12 @@ class FeatureStore(alias_fakes.FeatureStore):
         with sqlite3.connect(":memory:") as connection:
             group.frame.to_sql(f"{group.name}_1", connection, index=False)
             times = [f.name for f in group.features if f.type == "timestamp"]
-            return pd.read_sql_query(query, connection, parse_dates=times)
+            frame = pd.read_sql_query(query, connection, parse_dates=times)
+        for name in times:
+            if name in frame:
+                kept = pd.to_datetime(frame[name], utc=True).dt.floor("s")
+                frame[name] = kept.dt.tz_convert(None)
+        return frame
 
 
 def cosine(a: Any, b: Any) -> float:
@@ -187,14 +194,27 @@ class Files:
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
 
-    def list(self, path: str) -> list[FileInfo]:
+    def list(
+        self,
+        path: str,
+        recursive: bool = True,
+        limit: int | None = None,
+        keep: Keep | None = None,
+    ) -> list[FileInfo]:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
-        return [
+        found = [
             FileInfo(name, len(data), when)
             for name, (data, when) in sorted(self.files.items())
-            if name == path or name.startswith(path + "/")
+            if name == path
+            or (
+                name.startswith(path + "/")
+                and (recursive or "/" not in name[len(path) + 1 :])
+            )
         ]
+        if keep is not None:
+            found = [info for info in found if info.path == path or keep(info)]
+        return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
         self.reads.append(path)
@@ -244,13 +264,15 @@ class Download:
 class DatasetApi:
     """The dataset API of project ``sales`` over ``files``, as the client's
     ``_send_request`` answers it: a stat, a page of a listing and a streamed
-    download. ``sizes`` are listed sizes other than the files' own, and
-    ``errors`` what a stat or listing of a path raises."""
+    download. ``sizes`` are listed sizes other than the files' own,
+    ``errors`` what a stat or listing of a path raises, and ``pages`` the
+    path and offset of each page of a listing asked for."""
 
     files: Files
     sizes: dict[str, int] = field(default_factory=dict)
     errors: dict[str, Exception] = field(default_factory=dict)
     downloads: list[Download] = field(default_factory=list)
+    pages: list[tuple[str, int]] = field(default_factory=list)
     _project_id: int = 119
 
     def _send_request(
@@ -272,15 +294,15 @@ class DatasetApi:
         (path,) = path_params[3:]
         if path in self.errors:
             raise self.errors[path]
-        inside = [n for n in self.files.files if n == path or n.startswith(path + "/")]
+        prefix = f"{path}/" if path else ""
+        inside = [n for n in self.files.files if n == path or n.startswith(prefix)]
         if not inside:
             raise ApiError(path)
         if (query_params or {}).get("action") != "listing":
             return {"attributes": self._attributes(path)}
-        children = sorted(
-            {f"{path}/{n[len(path) + 1 :].split('/')[0]}" for n in inside}
-        )
+        children = sorted({f"{prefix}{n[len(prefix) :].split('/')[0]}" for n in inside})
         offset, limit = query_params["offset"], query_params["limit"]
+        self.pages.append((path, offset))
         return {
             "count": len(children),
             "items": [

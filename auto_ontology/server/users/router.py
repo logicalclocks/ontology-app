@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from auto_ontology.hopsworks.identity import Caller, member_roles
-from auto_ontology.server.authz import current_caller
+from auto_ontology.server.authz import current_caller, permissions_of
 from auto_ontology.server.responses import OwnerListResponse
 from auto_ontology.server.users.permissions import permissions_for_role
 
@@ -18,11 +18,13 @@ router = APIRouter()
 
 @router.get("/me")
 def me(caller: Caller = Depends(current_caller)) -> dict:
-    """The verified caller: Hopsworks username, ontology role and its permissions."""
+    """The verified caller: Hopsworks username, ontology role and its
+    permissions, with those the system's owner holds besides for the
+    owner."""
     return {
         "username": caller.username,
         "role": caller.role,
-        "permissions": permissions_for_role(caller.role),
+        "permissions": permissions_of(caller),
     }
 
 

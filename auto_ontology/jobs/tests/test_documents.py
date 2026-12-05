@@ -12,9 +12,11 @@ from datetime import UTC, datetime
 
 import pytest
 
+from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.model import SCAN, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
 from auto_ontology.documents.sources import DOWNLOAD_CHUNK
+from auto_ontology.documents.store import DocumentStore
 from auto_ontology.documents.tests.fakes import ApiError, dataset_files, embedding
 from auto_ontology.documents.tests.world import (
     ENTRIES,
@@ -78,6 +80,28 @@ def test_a_second_run_over_unchanged_files_reads_and_sends_nothing(world) -> Non
     assert report.pages_scanned == 1
 
 
+def test_files_listed_in_milliseconds_are_neither_read_nor_rewritten_again(
+    world, monkeypatch
+) -> None:
+    """The online table keeps a modification time to the second."""
+    listed = datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC)
+    for path, (data, _) in list(world.files.files.items()):
+        world.files.put(path, data, listed)
+    world.run(ENTRIES)
+    written: list = []
+    write = DocumentStore.write_documents
+
+    def recording(store: DocumentStore, rows: list) -> None:
+        written.extend(rows)
+        write(store, rows)
+
+    monkeypatch.setattr(DocumentStore, "write_documents", recording)
+    report = world.run(ENTRIES)
+    assert (report.read, report.unchanged) == (0, 5)
+    assert world.files.reads == []
+    assert written == []
+
+
 def test_a_changed_file_keeps_the_vectors_of_its_unchanged_passages(world) -> None:
     world.run(ENTRIES)
     path = f"{ROOT}/wwi_handbook.md"
@@ -121,6 +145,138 @@ def test_an_entry_that_cannot_be_listed_keeps_its_documents(world) -> None:
             "error": f"not listed: listing {ROOT}/notices failed",
         }
     ]
+
+
+SYSTEM = "Users/meb10000/sales-ontology"
+NOTES = "Users/colleague/private/wwi_notes.md"
+CHAT = f"{SYSTEM}/chats/1/wwi_answer.md"
+OWN = f"{SYSTEM}/wwi_documents/wwi_desk.md"
+
+
+def test_an_entry_the_path_guard_refuses_is_a_failure_and_none_of_its_files_is_read(
+    world,
+) -> None:
+    """A hand-written or older ontology.yaml cannot have another member's
+    home, the system's chats or a full path read; the other entries are
+    read, and the refused entry's documents are kept as an unlisted
+    entry's are."""
+    for path in (NOTES, CHAT, OWN):
+        world.files.put(path, b"# Desk\nThe wwi order desk opens at eight.\n")
+    refused = [
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+        {"path": f"{SYSTEM}/chats", "kinds": ["guide"]},
+        {"path": f"Projects/sales/{ROOT}", "kinds": ["guide"]},
+        {"path": "Users/meb10000", "kinds": ["guide"]},
+    ]
+    entries = [*ENTRIES, {"path": f"{SYSTEM}/wwi_documents", "kinds": ["guide"]}]
+    lenient = Guard(SYSTEM, "colleague")
+    world.run([*entries, refused[0]], guard=lenient)
+    assert document_id(NOTES) in world.store().documents()
+
+    # Listing one would fail it as not listed instead of refused.
+    world.files.unlistable.update(entry["path"] for entry in refused)
+    report = world.run([*entries, *refused], guard=Guard(SYSTEM, "meb10000"))
+
+    assert [(f["path"], f["error"].split(":")[0]) for f in report.failures] == [
+        (entry["path"], "refused") for entry in refused
+    ]
+    assert not {NOTES, CHAT} & set(world.files.reads)
+    assert OWN in world.files.reads
+    documents = world.store().documents()
+    assert document_id(NOTES) in documents
+    assert document_id(CHAT) not in documents
+    assert document_id(NOTICE) in documents
+    assert report.removed == 0
+
+
+class _Lenient(Guard):
+    """The guard before it looked below an entry: every child is read."""
+
+    def refusal(self, path: str) -> str | None:
+        return None
+
+
+def test_a_child_the_guard_refuses_is_skipped_however_it_is_reached(
+    world, monkeypatch
+) -> None:
+    """The picker hides a name with a % and a directory with a :, so the
+    wwi directory that holds them reads neither, and lists nothing below
+    the directory; one read before loses its documents. Named on its own,
+    the file is a refused entry."""
+    hidden = f"{ROOT}/50%-complete.md"
+    folder = f"{ROOT}/desk:archive"
+    archived = f"{folder}/wwi_orders.md"
+    world.files.put(hidden, b"# Desk\nThe wwi order desk opens at eight.\n")
+    world.files.put(archived, b"# Orders\nThe wwi order desk closes at five.\n")
+    listed, api = dataset_files(monkeypatch, world.files)
+    assert world.run(ENTRIES, files=listed, guard=_Lenient(None, None)).read == 7
+    api.pages.clear()
+
+    report = world.run(ENTRIES, files=listed)
+
+    assert sorted(skipped["path"] for skipped in report.skipped) == [hidden, folder]
+    assert all("not a path in the project" in s["reason"] for s in report.skipped)
+    assert (report.documents, report.failures, report.removed) == (5, [], 2)
+    assert world.files.reads == []
+    assert folder not in {path for path, _ in api.pages}
+    documents = world.store().documents()
+    assert not {document_id(hidden), document_id(archived)} & set(documents)
+
+    direct = world.run([{"path": hidden, "kinds": ["guide"]}], files=listed)
+    assert [(f["path"], f["error"].split(":")[0]) for f in direct.failures] == [
+        (hidden, "refused")
+    ]
+    assert direct.skipped == [] and world.files.reads == []
+
+
+def test_a_stored_document_the_guard_refuses_now_is_never_read_for_extraction(
+    world,
+) -> None:
+    """Upgraded from before the guard looked below an entry: a wwi guide
+    with a % in its name, and another member's notes, were indexed and are
+    due for extraction. While the guide's directory cannot be listed and
+    the notes' entry is refused, both rows are kept, and extraction
+    downloads neither and asks the model nothing; each is named in
+    ``skipped``."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.guard import PathRefused
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    desk = f"{ROOT}/desk"
+    guide = f"{desk}/50%-wwi_order_guide.md"
+    world.files.put(guide, b"# Order desk\nThe wwi order desk opens at eight.\n")
+    world.files.put(NOTES, b"# Desk\nThe wwi order desk closes at five.\n")
+    entries = [
+        {"path": desk, "kinds": ["guide"]},
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+    ]
+    assert world.run(entries, guard=_Lenient(SYSTEM, "colleague")).read == 2
+
+    world.files.unlistable.add(desk)
+    report = world.run(entries, guard=Guard(SYSTEM, "meb10000"))
+    assert [(f["path"], f["error"].split(":")[0]) for f in report.failures] == [
+        (desk, "not listed"),
+        ("Users/colleague/private", "refused"),
+    ]
+    stored = world.store().documents()
+    assert {document_id(guide), document_id(NOTES)} <= set(stored)
+    with pytest.raises(PathRefused):
+        world.last.pending(stored[document_id(guide)])
+
+    model = oracle_model()
+    extraction = extract_and_write(world.last, model, budget=10)
+
+    assert world.files.reads == []
+    assert (model.usage.calls, extraction["documents"]) == (0, 0)
+    skipped = {s["path"]: s["reason"] for s in world.last.report.skipped}
+    assert set(skipped) == {guide, NOTES}
+    assert "not a path in the project" in skipped[guide]
+    assert skipped[NOTES].startswith("its entry Users/colleague/private is refused")
+    assert not {document_id(guide), document_id(NOTES)} & set(graph.extracted())
 
 
 HANDBOOK = f"{ROOT}/wwi_handbook.md"
@@ -786,6 +942,37 @@ def test_kinds_an_owner_gave_a_document_replace_its_entrys_and_extract_it_again(
     assert world.store().documents()[document_id(guide)].kinds == "glossary,guide"
 
 
+def test_an_other_document_is_indexed_and_never_extracted(world) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    other = [ENTRIES[0], {"path": f"{ROOT}/notices", "kinds": ["other"]}]
+    report = world.run(other)
+    store = world.store()
+    notice = store.documents()[document_id(NOTICE)]
+    assert (notice.kinds, notice.status) == ("other", "read")
+    assert store.passages(document_id(NOTICE))
+    assert report.passages_embedded == report.passages_written
+
+    model = oracle_model()
+    extraction = extract_and_write(world.last, model)
+    assert extraction["documents"] == 4
+    assert not any("wwi_returns_notice" in user for _, _, user in model.asked)
+    assert document_id(NOTICE) not in graph.extracted()
+
+    world.run(ENTRIES)
+    extract_and_write(world.last, oracle_model())
+    assert document_id(NOTICE) in graph.extracted()
+    world.run(other)
+    again = extract_and_write(world.last, oracle_model())
+    assert again["documents_removed"] == 1
+    assert document_id(NOTICE) not in graph.extracted()
+
+
 @pytest.fixture
 def desk(world) -> str:
     """The two-section desk glossary, alone in its entry's folder."""
@@ -858,7 +1045,7 @@ def test_a_document_keeps_its_last_extraction_until_a_run_extracts_it_whole(
 
 
 #: The desk's notes, after the desk glossary by path.
-NOTES = f"{ROOT}/desk/wwi_desk_notes.md"
+DESK_NOTES = f"{ROOT}/desk/wwi_desk_notes.md"
 
 
 def _relations() -> set[tuple[str, str, str]]:
@@ -897,15 +1084,15 @@ def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
 
     assert (first["extracted"], first["incomplete"]) == (1, [desk])
-    assert (first["awaited"], first["held"]) == (["Buying group"], [NOTES])
+    assert (first["awaited"], first["held"]) == (["Buying group"], [DESK_NOTES])
     assert _relations() == BUYING_GROUP
-    assert not _stamped(NOTES)
+    assert not _stamped(DESK_NOTES)
 
     world.run(DESK)
     second = extract_and_write(world.last, oracle_model(), history=[first])
@@ -913,7 +1100,7 @@ def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     assert (second["documents"], second["extracted"], second["held"]) == (2, 2, [])
     assert _relations() == BUYING_GROUP
     assert {"Buying group", "Backorder"} <= _terms()
-    assert _stamped(NOTES) and _stamped(desk)
+    assert _stamped(DESK_NOTES) and _stamped(desk)
 
     without = world.files.files[desk][0].replace(
         b"A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees "
@@ -937,22 +1124,22 @@ def test_a_relation_waits_for_its_definition_through_a_deferred_run(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
     world.run(DESK)
     failed = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
-    assert (failed["incomplete"], failed["held"]) == ([desk], [NOTES])
+    assert (failed["incomplete"], failed["held"]) == ([desk], [DESK_NOTES])
 
     world.files.put(f"{ROOT}/desk/wwi_desk_hours.md", HOURS)
     world.run(DESK)
     deferred = extract_and_write(world.last, oracle_model(), budget=1, history=[failed])
-    assert (deferred["extracted"], deferred["waiting"]) == (1, [desk, NOTES])
+    assert (deferred["extracted"], deferred["waiting"]) == (1, [desk, DESK_NOTES])
 
     world.run(DESK)
     whole = extract_and_write(world.last, oracle_model(), history=[failed, deferred])
 
     assert (whole["extracted"], whole["incomplete"], whole["held"]) == (2, [], [])
     assert _relations() == BUYING_GROUP
-    assert _stamped(NOTES) and _stamped(desk)
+    assert _stamped(DESK_NOTES) and _stamped(desk)
 
 
 def test_a_held_document_is_extracted_once_more_and_then_stands(
@@ -963,7 +1150,7 @@ def test_a_held_document_is_extracted_once_more_and_then_stands(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
     reports: list[dict] = []
     for _ in range(3):
         world.run(DESK)
@@ -973,9 +1160,9 @@ def test_a_held_document_is_extracted_once_more_and_then_stands(
             )
         )
 
-    assert [r["held"] for r in reports] == [[NOTES], [], []]
+    assert [r["held"] for r in reports] == [[DESK_NOTES], [], []]
     assert [r["documents"] for r in reports] == [2, 2, 1]
-    assert _stamped(NOTES)
+    assert _stamped(DESK_NOTES)
 
 
 def test_a_relation_to_a_waiting_documents_term_is_kept(world, sales, desk) -> None:
@@ -1016,12 +1203,12 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, HOURS)
+    world.files.put(DESK_NOTES, HOURS)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"), budget=2)
 
-    assert (first["incomplete"], first["waiting"]) == ([desk], [NOTES])
+    assert (first["incomplete"], first["waiting"]) == ([desk], [DESK_NOTES])
 
     world.run(DESK)
     second = extract_and_write(
@@ -1029,7 +1216,7 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
     )
 
     assert (second["extracted"], second["waiting"]) == (1, [desk])
-    assert set(graph.extracted()) == {document_id(NOTES)}
+    assert set(graph.extracted()) == {document_id(DESK_NOTES)}
 
 
 def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> None:
@@ -1040,7 +1227,7 @@ def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> N
 
     copy = f"{ROOT}/desk/wwi_desk_glossary_2.md"
     world.files.put(copy, desk_glossary())
-    world.files.put(NOTES, HOURS)
+    world.files.put(DESK_NOTES, HOURS)
     reports: list[dict] = []
     for _ in range(3):
         world.run(DESK)
@@ -1055,7 +1242,7 @@ def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> N
 
     assert [r["incomplete"] for r in reports] == [[desk], [copy], []]
     assert reports[2]["extracted"] == 1
-    assert _stamped(NOTES)
+    assert _stamped(DESK_NOTES)
 
 
 def test_a_document_an_earlier_version_wrote_in_part_is_extracted_again(
@@ -1135,7 +1322,8 @@ def test_every_changed_document_is_split_and_the_embedding_estimated_first(
 
 def test_in_cpu_mode_the_estimate_counts_the_jobs_cores(world, monkeypatch) -> None:
     from auto_ontology.hopsworks import embedding_cpu
-    from auto_ontology.jobs.documents import CPU_RATE_PER_CORE, DocumentsRun
+    from auto_ontology.documents.estimate import CPU_RATE_PER_CORE
+    from auto_ontology.jobs.documents import DocumentsRun
 
     monkeypatch.setattr(embedding_cpu, "cores", lambda: 4)
     world.run(ENTRIES)

@@ -37,6 +37,10 @@ export type Term = {
 	 * edited or certified it. Otherwise it stands for a table.
 	 */
 	glossary?: boolean;
+	/** Where the Term comes from, a `TermSource`. */
+	source?: string | null;
+	/** A document's Term's review state: `extracted` or `certified`. */
+	state?: string | null;
 	/**
 	 * Chips on the list card. The paged list resolves them with the page.
 	 * Absent only on a response that predates that, which the card treats as

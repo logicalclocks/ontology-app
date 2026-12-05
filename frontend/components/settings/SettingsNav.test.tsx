@@ -4,6 +4,7 @@
 import { cleanup, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import { SettingsNav } from './SettingsNav';
 
@@ -25,11 +26,26 @@ describe('SettingsNav', () => {
 		expect(current.map((link) => link.textContent)).toEqual(['Documents']);
 	});
 
-	it('lists only Documents for every other member', () => {
+	it('lists only Documents for a Data scientist or an Observer', () => {
 		for (const me of [EDITOR, READER]) {
 			renderWithMe(<SettingsNav />, me);
 			expect(links()).toEqual(['Documents']);
 			cleanup();
 		}
+	});
+
+	it('lists Cypher for the system owner as a Data scientist', () => {
+		const owner = {
+			...EDITOR,
+			username: 'meb10000',
+			permissions: [...EDITOR.permissions, Permission.CypherQuery],
+		};
+		renderWithMe(<SettingsNav />, owner);
+		expect(links()).toEqual(['Documents', 'Cypher']);
+	});
+
+	it('lists Cypher last for an admin', () => {
+		renderWithMe(<SettingsNav />, ADMIN);
+		expect(links().at(-1)).toBe('Cypher');
 	});
 });

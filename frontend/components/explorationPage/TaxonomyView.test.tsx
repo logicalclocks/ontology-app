@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commandsApi } from '@/api/commands';
 import { link, node } from '@/test/documents';
-import type { DocumentGraph } from '@/types/documents';
+import type { DocumentGraph, DocumentItem } from '@/types/documents';
 import { taxonomyLayout, TaxonomyView } from './TaxonomyView';
 
 const salesOrder = node('t-order', 'Term', 'Sales order', { source: 'semantic' });
@@ -28,7 +29,15 @@ const graph: DocumentGraph = {
 	],
 };
 
-afterEach(cleanup);
+// The command panel a member who may decide is given reads the history.
+beforeEach(() => {
+	vi.spyOn(commandsApi, 'history').mockResolvedValue({ data: [], count: 0, total: 0 });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe('the taxonomy layout', () => {
 	it('draws a forest with each Term under each of its broader Terms', () => {
@@ -116,5 +125,26 @@ describe('the Taxonomy view', () => {
 		expect(
 			screen.getByRole('button', { name: 'Reject Backorder is a kind of Order line' }),
 		).toBeTruthy();
+	});
+
+	it('says there is no IS_A or PART_OF yet, and where to ask for one when the member may', () => {
+		const props = {
+			graph: { nodes: [salesOrder], links: [] },
+			resolve: (found: DocumentItem) => found,
+			onDecided: vi.fn(),
+			onOpenTerm: vi.fn(),
+		};
+		render(<TaxonomyView {...props} canDecide />);
+		expect(
+			screen.getByText(
+				'No IS_A or PART_OF yet: ask in Commands, such as Backorder is a kind of Order line.',
+			),
+		).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Sales order/ })).toBeNull();
+		cleanup();
+
+		render(<TaxonomyView {...props} canDecide={false} />);
+		expect(screen.getByText('No IS_A or PART_OF yet.')).toBeTruthy();
+		expect(screen.queryByRole('complementary', { name: 'Commands' })).toBeNull();
 	});
 });

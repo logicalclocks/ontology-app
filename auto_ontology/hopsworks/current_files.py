@@ -63,6 +63,11 @@ def read(path: Path, mount: Path | None = None) -> bytes:
     return download(relative)
 
 
+def text(path: Path, mount: Path | None = None) -> str:
+    """The UTF-8 text of ``path`` as HopsFS holds it now (:func:`read`)."""
+    return read(path, mount).decode("utf-8")
+
+
 @dataclass(frozen=True)
 class FileState:
     """Whether the process uses a file as HopsFS holds it now. ``current``
@@ -132,6 +137,12 @@ class CurrentFile(Generic[T]):
                 raise RuntimeError(f"{self._path} could not be read: {self._error}")
             return self._started()
 
+    def expire(self) -> None:
+        """Have the next :meth:`get` read the file, as after this process
+        replaced it."""
+        with self._lock:
+            self._checked = None
+
     def _failed(self, reason: str) -> None:
         if reason == self._error:
             return
@@ -156,4 +167,4 @@ class CurrentFile(Generic[T]):
             )
 
 
-__all__ = ["MAX_AGE", "CurrentFile", "FileState", "project_path", "read"]
+__all__ = ["MAX_AGE", "CurrentFile", "FileState", "project_path", "read", "text"]

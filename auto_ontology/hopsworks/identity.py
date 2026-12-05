@@ -29,6 +29,8 @@ USER_HEADER = "x-hopsworks-user"
 TIME_HEADER = "x-hopsworks-user-time"
 SIGNATURE_HEADER = "x-hopsworks-user-signature"
 KEY_ENV = "HOPSWORKS_APP_IDENTITY_KEY"
+#: ``/hopsfs/Users/<username>``: the home of the member who started the app.
+HOME_ENV = "HOPSFS_USER_HOME_DIR"
 
 #: How old a signature may be, in seconds. Covers clock skew between the
 #: Payara pod and the app pod, and a request queued behind a slow one.
@@ -142,6 +144,14 @@ class MemberRoles:
 
 
 member_roles = MemberRoles()
+
+
+def app_owner() -> str | None:
+    """The username of the member the app runs as, whose credentials its
+    jobs run with: the system's owner. ``None`` outside a Hopsworks app,
+    where :data:`HOME_ENV` is not set."""
+    home = os.environ.get(HOME_ENV, "").rstrip("/")
+    return home.rsplit("/", 1)[-1] or None
 
 
 def caller_from(headers: Mapping[str, str]) -> Caller:

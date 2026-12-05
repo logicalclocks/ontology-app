@@ -5,9 +5,11 @@
 import { Link, useLocation } from 'react-router';
 
 import { tabClass } from '@/common/Tabs';
+import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 
-type NavItem = { label: string; href: string; everyone?: boolean };
+/** A tab for admins, for every member, or for the holders of `permission`. */
+type NavItem = { label: string; href: string; everyone?: boolean; permission?: Permission };
 
 const NAV_ITEMS: NavItem[] = [
 	{ label: 'Sources', href: '/settings/sources' },
@@ -18,15 +20,19 @@ const NAV_ITEMS: NavItem[] = [
 	{ label: 'Semantic input', href: '/settings/semantic-input' },
 	{ label: 'Semantic compilation', href: '/settings/semantic-compilation' },
 	{ label: 'Agent', href: '/settings/agent-settings' },
+	{ label: 'Cypher', href: '/settings/cypher', permission: Permission.CypherQuery },
 ];
 
 export const SettingsNav = () => {
 	const { pathname } = useLocation();
-	const { isAdmin } = useMe();
+	const { isAdmin, can } = useMe();
 
 	return (
 		<nav className="flex flex-wrap items-center gap-x-1 gap-y-1" aria-label="Settings sections">
-			{NAV_ITEMS.filter((item) => isAdmin || item.everyone).map((item) => {
+			{NAV_ITEMS.filter(
+				(item) =>
+					isAdmin || item.everyone || (item.permission != null && can(item.permission)),
+			).map((item) => {
 				const selected = pathname === item.href || pathname.startsWith(`${item.href}/`);
 				return (
 					<Link

@@ -4,8 +4,8 @@
 
 /**
  * The views of the Exploration page: the two graph layers, and the Taxonomy
- * and Processes views of what documents state, offered only when there is
- * something to show in them.
+ * and Processes views of what documents state, offered when there is
+ * something to show in them and always to a member who may edit the catalog.
  */
 export enum ExplorationLayer {
 	Semantic = 'semantic',

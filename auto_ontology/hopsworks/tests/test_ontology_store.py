@@ -185,3 +185,22 @@ def test_the_vectors_store_is_beside_the_graph_store(
     files = ontology_store.vectors_lineage(SYSTEM).files
     assert isinstance(files, LocalFileStore)
     assert files.root == tmp_path / "stores" / "vectors"
+
+
+def test_the_semantic_root_is_the_systems_or_the_adopted_projects(
+    mount: Path,
+) -> None:
+    assert ontology_store.semantic_root(SYSTEM) == (
+        mount / "Resources" / "ontology" / "sales-ontology" / "semantic",
+        "Resources/ontology/sales-ontology/semantic",
+    )
+    document = copy.deepcopy(DOCUMENT)
+    document["semantic_project"] = {
+        "name": "orders_semantic",
+        "root": "Resources/semantic/orders",
+        "adopted": True,
+    }
+    assert ontology_store.semantic_root(config.parse(document)) == (
+        mount / "Resources" / "semantic" / "orders",
+        "Resources/semantic/orders",
+    )

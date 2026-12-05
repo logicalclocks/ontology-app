@@ -3,7 +3,7 @@
 
 /** Mirrors the document models of `auto_ontology/server/models.py`. Times are ISO 8601 UTC. */
 
-import type { ReviewState } from '@/enums/documents';
+import type { DocumentState, FileChange, ReviewState } from '@/enums/documents';
 
 /** Where a document states something, and the link that opens the file there. */
 export type DocumentCitation = {
@@ -79,6 +79,108 @@ export type DocumentSummary = {
 	scan_requested_at: string | null;
 	/** Statements by state; `rejected` only for a caller who may decide. */
 	items: Partial<Record<ReviewState, number>>;
+	/** Null when the documents feature group cannot be read. */
+	state?: DocumentState | null;
+	extracted_at?: string | null;
+	extraction_version?: number | null;
+};
+
+/** A file or directory of the project, as `GET api/project-files` lists it. */
+export type ProjectFile = {
+	path: string;
+	name: string;
+	dir: boolean;
+	size: number;
+	modified: string | null;
+};
+
+/** One page of a directory of the project, as `GET api/project-files` answers it. */
+export type ProjectFileList = {
+	data: ProjectFile[];
+	/** How many items the directory shows; null when the app stopped reading it after the page. */
+	count: number | null;
+	/** Whether items follow the page. */
+	has_more: boolean;
+};
+
+/**
+ * A file, or a directory read with its subdirectories unless not `recursive`,
+ * and the shell patterns matched against a file's path below it (`*` also
+ * matches `/`).
+ */
+export type FileSelection = {
+	path: string;
+	recursive: boolean;
+	include: string[];
+	exclude: string[];
+};
+
+/** What a selection takes, as `POST api/documents/files/count` says. */
+export type FileCount = {
+	path: string;
+	files: number;
+	matched: number;
+	readable: number;
+	bytes: number;
+	passages_estimate: number;
+	by_extension: Record<string, number>;
+	matched_sample: string[];
+	left_out_sample: string[];
+	/** The listing stopped at 10,000 files. */
+	truncated: boolean;
+};
+
+/** What the system's fast model says a file is. */
+export type FileClass = {
+	path: string;
+	kinds: string[];
+	reason: string;
+};
+
+/** Patterns the fast model made of a description in words, with what they select. */
+export type FilePatterns = {
+	include: string[];
+	exclude: string[];
+	explanation: string;
+	count: FileCount;
+};
+
+/** A `documents` entry of `ontology.yaml`. */
+export type DocumentsEntry = FileSelection & {
+	kinds: string[];
+	scan: boolean;
+	language: string | null;
+	role_addresses: string[];
+};
+
+/** A file an entry selects that the documents job reads on its next run. */
+export type AvailableFile = {
+	path: string;
+	size: number;
+	modified: string | null;
+	change: FileChange;
+};
+
+/** An entry, the documents it owns, and what waits to be indexed under it. */
+export type DocumentsEntryView = DocumentsEntry & {
+	document_ids: string[];
+	available: AvailableFile[];
+	/** Files listed now; null when the entry could not be listed (`error` says why). */
+	files: number | null;
+	truncated: boolean;
+	error: string | null;
+};
+
+/** The system's documents job. */
+export type DocumentsJob = {
+	name: string;
+	exists: boolean;
+	created: boolean;
+	started: boolean;
+	/** Quartz cron; null when it is not scheduled. */
+	schedule: string | null;
+	next_run: string | null;
+	error: string | null;
 };
 
 export type DocumentGraphNode = {
@@ -128,6 +230,8 @@ export type DocumentProcessStep = {
 	item: DocumentItem;
 	roles: DocumentProcessActor[];
 	systems: DocumentProcessActor[];
+	/** The steps a `NEXT` leads to. */
+	next?: string[];
 };
 
 export type DocumentProcess = {

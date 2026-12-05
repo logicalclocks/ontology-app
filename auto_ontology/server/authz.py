@@ -46,6 +46,7 @@ from auto_ontology.hopsworks.identity import (
     KEY_ENV,
     Caller,
     IdentityError,
+    app_owner,
     caller_from,
     member_roles,
 )
@@ -178,8 +179,23 @@ def current_caller(request: Request) -> Caller:
     return caller
 
 
+#: What the system's owner, the member the app runs as, holds whatever their
+#: project role: the Cypher tab's, which a Data owner holds too.
+OWNER_PERMISSIONS = ("cypher:query",)
+
+
+def permissions_of(caller: Caller) -> list[str]:
+    """``caller``'s ``resource:action`` permissions: their role's, and
+    :data:`OWNER_PERMISSIONS` for the system's owner."""
+    found = permissions_for_role(caller.role)
+    owner = app_owner()
+    if owner is not None and caller.username == owner:
+        found += [p for p in OWNER_PERMISSIONS if p not in found]
+    return found
+
+
 def has_permission(caller: Caller, permission: str) -> bool:
-    return permission in permissions_for_role(caller.role)
+    return permission in permissions_of(caller)
 
 
 def route_key(request: Request) -> str | None:
@@ -208,7 +224,7 @@ def authorize(request: Request) -> None:
         if caller.role != "admin":
             raise HTTPException(status_code=403, detail="Admins only")
         return
-    granted = set(permissions_for_role(caller.role))
+    granted = set(permissions_of(caller))
     missing = sorted(required - granted)
     if missing:
         raise HTTPException(

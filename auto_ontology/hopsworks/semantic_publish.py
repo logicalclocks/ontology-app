@@ -15,6 +15,12 @@ only while it is rooted there; one rooted elsewhere, or a recorded id that no
 longer names a project, stops the publication before anything is written or
 recorded (:class:`ProjectConflict`).
 
+An existing project the system adopted (``semantic_project.root`` in
+``ontology.yaml``) is rooted where it is and keeps its own mode and
+``dbt_project.yml``: it is never created, recorded ``created: false`` so
+deleting the system keeps it, and refused while its ``models/generated.yml``
+was generated from another system.
+
 Its files, and who writes them:
 
   dbt_project.yml, models/time_spine.yml  this module, once
@@ -292,18 +298,32 @@ def _compiled(
         clock.sleep(POLL_SECONDS)
 
 
-def publish(project: Project, make: Make, clock: Clock | None = None) -> Published:
+def publish(
+    project: Project,
+    make: Make,
+    clock: Clock | None = None,
+    *,
+    owner: str | None = None,
+) -> Published:
     """Generate the file (``make`` of the other files' names and the stored
     file), validate, save and compile it, as the module says.
 
-    Raises :class:`TooLarge` for a file past :data:`MAX_FILE_BYTES`, and what
-    the client raises for a read, a save or a validation; never for the
+    ``owner`` is the system an adopted project's generated file must come
+    from: each attempt checks the file it read, the version whose ETag
+    guards its save, so a file another system saved in the meantime is never
+    replaced.
+
+    Raises :class:`TooLarge` for a file past :data:`MAX_FILE_BYTES`,
+    :class:`ProjectConflict` for a file of another system than ``owner``, and
+    what the client raises for a read, a save or a validation; never for the
     compile, whose failures are in the report.
     """
     clock = clock or Clock()
     report: list[str] = []
     for _ in range(SAVE_ATTEMPTS):
         stored = project.read_file(GENERATED)
+        if owner is not None:
+            _refuse_foreign(project, stored, owner)
         generated = make(
             reserved(_others(project)),
             Previous.parse(stored.content if stored is not None else None),
@@ -484,6 +504,8 @@ class Target:
     directory: Path
     record: Any
     system: str
+    #: An existing project the system writes into and never creates.
+    adopted: bool = False
 
 
 def login_target() -> Target:
@@ -507,6 +529,7 @@ def login_target() -> Target:
         directory=directory,
         record=configured_record(),
         system=config.name,
+        adopted=config.semantic_project.adopted,
     )
 
 
@@ -580,8 +603,12 @@ def ensure_project(target: Target, report: list[str]) -> Project:
     there, since the root has to exist; recorded in ``system.yaml``. A
     ``dbt_project.yml`` missing from it is written again: without it the
     parser reads every YAML file under the root. Raises
-    :class:`ProjectConflict` as :func:`find_project` does."""
+    :class:`ProjectConflict` as :func:`find_project` does, and for an
+    adopted project that does not exist or whose generated file another
+    system wrote."""
     found = find_project(target)
+    if target.adopted:
+        return _adopted(target, found)
     created = found is None
     if found is None:
         _write_once(
@@ -602,6 +629,27 @@ def ensure_project(target: Target, report: list[str]) -> Project:
         project.save_file(DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name), None)
         report.append(f"{DBT_PROJECT} was missing and is written again")
     return project
+
+
+def _adopted(target: Target, found: Any | None) -> Project:
+    if found is None:
+        raise ProjectConflict(
+            f"the adopted semantic project {target.name} does not exist at "
+            f"{target.root}"
+        )
+    project = Project(found)
+    _refuse_foreign(project, project.read_file(GENERATED), target.system)
+    target.record.record_semantic_project(project.id, project.name, target.root, False)
+    return project
+
+
+def _refuse_foreign(project: Project, stored: Any, system: str) -> None:
+    ours = HEADER.format(system=system).splitlines()[0]
+    if stored is not None and not (stored.content or "").startswith(ours):
+        raise ProjectConflict(
+            f"{GENERATED} of semantic project {project.name} was not generated "
+            f"from system {system}: another system writes it"
+        )
 
 
 def _event_times(target: Target, schema: Schema) -> dict[str, str | None]:
@@ -656,6 +704,7 @@ def publish_system(
         schema.joins,
     )
     header = HEADER.format(system=target.system)
+    owner = target.system if target.adopted else None
     questions = suggester.published(database_name) if suggester is not None else []
 
     def make_with(saved: Sequence[Suggestion]) -> Make:
@@ -672,7 +721,7 @@ def publish_system(
         return Publication(state, project, [*report, *more])
 
     make = make_with(questions)
-    published = publish(project, make, clock)
+    published = publish(project, make, clock, owner=owner)
     report += published.report
     if not published.valid or published.build is None:
         return ended(PUBLICATION_FAILED)
@@ -694,7 +743,7 @@ def publish_system(
             f"metric {name} does not answer: {why}" for name, why in refused.items()
         ]
         make = without_refused(make, refused)
-        again = publish(project, make, clock)
+        again = publish(project, make, clock, owner=owner)
         report += again.report
         if not again.valid or again.build is None:
             return ended(PUBLICATION_FAILED)
@@ -711,7 +760,7 @@ def publish_system(
     ]:
         return ended(PUBLISHED)
     final = without_refused(make_with(outcome.published), refused)
-    last = publish(project, final, clock)
+    last = publish(project, final, clock, owner=owner)
     report += last.report
     if not last.valid or last.build is None:
         return ended(PUBLICATION_FAILED)

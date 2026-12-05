@@ -6,3 +6,15 @@ export enum TermsView {
 	Glossary = 'glossary',
 	Data = 'data',
 }
+
+/** What `POST terms/bulk` does to each Term. */
+export enum BulkAction {
+	Certify = 'certify',
+	Remove = 'remove',
+}
+
+/** Where a Term comes from: a document, or compile for a table. */
+export enum TermSource {
+	Document = 'document',
+	Semantic = 'semantic',
+}

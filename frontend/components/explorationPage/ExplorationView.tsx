@@ -73,6 +73,7 @@ import { ViewTabs } from './graph/ViewTabs';
 
 const EMPTY_GRAPH: ExplorationGraph = { nodes: [], links: [] };
 const NO_PROCESSES: DocumentProcesses = { processes: [], rules: [] };
+const NO_DOCUMENT_GRAPH: DocumentGraph = { nodes: [], links: [] };
 
 // Prefix for the "origin" id under which a clicked semantic edge's
 // transient Table/Column/ColumnAttribute hop nodes are grafted onto the
@@ -195,24 +196,31 @@ export const ExplorationView = () => {
 	const { can } = useMe();
 	const canDecide = can(Permission.CatalogEdit);
 	// What documents state; null (and the page as it was before documents)
-	// when there is none or it cannot be read.
-	const { data: documentGraph = null } = useQuery({
+	// when there is none, undefined until it is first read.
+	const { data: documentGraphRead } = useQuery({
 		queryKey: ['document-graph'],
 		queryFn: async (): Promise<DocumentGraph | null> => {
 			const res = await documentsApi.graph();
-			return res.error || res.data == null || res.data.nodes.length === 0 ? null : res.data;
+			if (res.error) throw new Error(res.message ?? 'Failed to read what documents state.');
+			return res.data == null || res.data.nodes.length === 0 ? null : res.data;
 		},
 	});
-	const { data: processes = NO_PROCESSES } = useQuery({
+	const documentGraph = documentGraphRead ?? null;
+	const { data: processesRead } = useQuery({
 		queryKey: ['document-processes'],
 		queryFn: async (): Promise<DocumentProcesses> => {
 			const res = await documentsApi.processes();
-			return res.error ? NO_PROCESSES : { processes: res.data ?? [], rules: res.rules ?? [] };
+			if (res.error) throw new Error(res.message ?? 'Failed to read the processes.');
+			return { processes: res.data ?? [], rules: res.rules ?? [] };
 		},
 	});
+	const processes = processesRead ?? NO_PROCESSES;
+	// Only once both are read: an empty view states that nothing is there.
+	const editableViews =
+		canDecide && documentGraphRead !== undefined && processesRead !== undefined;
 	const offeredViews = useMemo(
-		() => documentViews(documentGraph, processes.processes),
-		[documentGraph, processes],
+		() => documentViews(documentGraph, processes.processes, editableViews),
+		[documentGraph, processes, editableViews],
 	);
 	const viewParam = searchParams.get('view');
 	let layer: ExplorationLayer = ExplorationLayer.Semantic;
@@ -371,6 +379,14 @@ export const ExplorationView = () => {
 		},
 		[queryClient],
 	);
+
+	/** A command wrote the ontology: the page reads it again, its own decisions with it. */
+	const handleCommandApplied = useCallback(() => {
+		setDecided(new Map());
+		['document-graph', 'document-processes', 'document-items', 'documents'].forEach((key) =>
+			queryClient.invalidateQueries({ queryKey: [key] }),
+		);
+	}, [queryClient]);
 
 	const loadedSemanticDatabaseIdRef = useRef<string | null | undefined>(undefined);
 
@@ -1914,7 +1930,7 @@ export const ExplorationView = () => {
 							)}
 						</div>
 					)}
-					{documentGraph == null ? (
+					{documentGraph == null && offeredViews.length === 0 ? (
 						<ViewToggle layer={layer} onToggle={handleToggleLayer} />
 					) : (
 						<ViewTabs
@@ -1937,13 +1953,14 @@ export const ExplorationView = () => {
 				)}
 			</div>
 
-			{layer === ExplorationLayer.Taxonomy && documentGraph != null && (
+			{layer === ExplorationLayer.Taxonomy && (
 				<TaxonomyView
-					graph={documentGraph}
+					graph={documentGraph ?? NO_DOCUMENT_GRAPH}
 					resolve={current}
 					canDecide={canDecide}
 					onDecided={handleDecided}
 					onOpenTerm={(termId) => navigate(`/terms?focus=${encodeURIComponent(termId)}`)}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 
@@ -1955,6 +1972,7 @@ export const ExplorationView = () => {
 					resolve={current}
 					canDecide={canDecide}
 					onDecided={handleDecided}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 

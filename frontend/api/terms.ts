@@ -4,7 +4,7 @@
 
 import { pageQuery, requests } from './requests';
 import type { CertificationStatus } from '@/enums/certification';
-import type { TermsView } from '@/enums/terms';
+import type { BulkAction, TermsView } from '@/enums/terms';
 import type {
 	ColumnAttribute,
 	RelatedTermCount,
@@ -91,15 +91,29 @@ export type TermsListParams = PageParams & {
 	query?: string;
 	/** One view of the Terms; every Term without. */
 	view?: TermsView;
+	/** The Terms whose name and description are both certified, or with false the others. */
+	certified?: boolean;
 };
+
+/** At most this many Terms in one bulk request. */
+export const BULK_LIMIT = 200;
+
+export type BulkResult = {
+	data: { done: string[]; skipped: { id: string; reason: string }[] };
+};
+type BulkResponse = ResponseWithError<BulkResult>;
 
 export const termsApi = {
 	list: (params?: TermsListParams): Promise<ListResponse> =>
 		requests.get<ListResult>('terms', {
 			...(params?.query ? { query: params.query } : {}),
 			...(params?.view ? { view: params.view } : {}),
+			...(params?.certified != null ? { certified: params.certified } : {}),
 			...pageQuery(params),
 		}),
+	/** Certify or remove up to `BULK_LIMIT` Terms in one write of the ontology. */
+	bulk: (action: BulkAction, ids: string[]): Promise<BulkResponse> =>
+		requests.post<BulkResult>('terms/bulk', { action, ids }),
 	get: (id: string): Promise<SingleResponse> => requests.get<SingleResult>(`terms/${id}`),
 	update: (id: string, payload: TermUpdatePayload): Promise<TermUpdateResponse> =>
 		requests.patch<TermUpdateResult>(`terms/${encodeURIComponent(id)}`, payload),

@@ -13,7 +13,9 @@
 		"visualization": ["read", "manage"],
 		"pii": ["read", "manage"],
 		"modelInterchange": ["export", "import"],
-		"checkpoint": ["read", "restore"]
+		"checkpoint": ["read", "restore"],
+		"document": ["manage"],
+		"cypher": ["query"]
 	},
 	"editor": {
 		"acronym": ["read"],

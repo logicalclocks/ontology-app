@@ -188,3 +188,34 @@ def test_who_may_read_a_columns_values(role: str, readable: bool) -> None:
     caller = identity.Caller(username="m", role=role)
 
     assert authz.may_read_values(caller) is readable
+
+
+def test_the_systems_owner_holds_the_cypher_permission_whatever_the_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``GET /api/me`` lists it for a Data owner and for the system's owner
+    as a Data scientist, and for no other Data scientist or Observer."""
+    from auto_ontology.server.users.router import me
+
+    monkeypatch.setenv(identity.HOME_ENV, "/hopsfs/Users/meb10000")
+    held = {
+        (who, role): "cypher:query" in me(identity.Caller(who, role))["permissions"]
+        for who, role in (
+            ("meb10000", "editor"),
+            ("meb10000", "reader"),
+            ("anna", "admin"),
+            ("sara", "editor"),
+            ("olle", "reader"),
+        )
+    }
+    assert held == {
+        ("meb10000", "editor"): True,
+        ("meb10000", "reader"): True,
+        ("anna", "admin"): True,
+        ("sara", "editor"): False,
+        ("olle", "reader"): False,
+    }
+    monkeypatch.delenv(identity.HOME_ENV)
+    assert not authz.has_permission(
+        identity.Caller("meb10000", "editor"), "cypher:query"
+    )

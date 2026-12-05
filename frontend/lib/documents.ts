@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DocumentItem } from '@/types/documents';
+import { DocumentClass, DocumentKind } from '@/enums/documents';
+import type { DocumentItem, DocumentsJob } from '@/types/documents';
 
 /** How each kind of statement is named on screen. */
 export const ITEM_KIND_LABEL: Record<string, string> = {
@@ -105,4 +106,75 @@ export const statementText = (kind: string, name: string | null): string => {
 	if (words != null && name?.includes(` ${kind} `))
 		return name.replace(` ${kind} `, ` ${words} `);
 	return `${itemKindLabel(kind)} ${name ?? ''}`.trim();
+};
+
+/** The Data section's view of the documents, beside the catalog. */
+export const DOCUMENTS_VIEW = '/data?view=documents';
+
+/** What a request that set the documents job up and asked it to start says of its `error`. */
+export const jobErrorTitle = (job: DocumentsJob): string =>
+	job.started
+		? 'The documents job started; its setup is not complete'
+		: 'The documents job did not start';
+
+/** How a member names what a file is when adding it. */
+export const CLASS_LABEL: Record<DocumentClass, string> = {
+	[DocumentClass.Glossary]: 'Glossary',
+	[DocumentClass.Guide]: 'Guide or processes',
+	[DocumentClass.Both]: 'Both',
+	[DocumentClass.Other]: 'Other',
+};
+
+/** A documents entry's `kinds` for what a member says a file is. */
+export const kindsOf = (choice: DocumentClass): string[] => {
+	if (choice === DocumentClass.Both) return [DocumentKind.Glossary, DocumentKind.Guide];
+	return [choice];
+};
+
+/** What an entry's `kinds` say a file is; null for kinds no choice gives. */
+export const classOf = (kinds: readonly string[]): DocumentClass | null => {
+	const set = new Set(kinds);
+	if (set.size === 2 && set.has(DocumentKind.Glossary) && set.has(DocumentKind.Guide))
+		return DocumentClass.Both;
+	if (set.size !== 1) return null;
+	const [only] = set;
+	return Object.values(DocumentClass).includes(only as DocumentClass)
+		? (only as DocumentClass)
+		: null;
+};
+
+/** What being indexed for search means, said wherever documents are added. */
+export const INDEXED_HELP =
+	"Every file chosen here is indexed for search: its text is split into passages, which are embedded and stored in the system's passages feature group, where the app's chat searches them and cites them in its answers. Data owners and Data scientists of the project can search and read the passages. Glossaries and guides are also read for terms, processes, roles and rules; Other is only indexed.";
+
+/** Readable files or estimated passages above which a selection is warned of (HWORKS-3744). */
+export const WARN = { files: 200, passages: 5_000 };
+/** ...and above which OpenSearch's memory is named too. */
+export const WARN_STRONGLY = { files: 2_000, passages: 30_000 };
+/** Passages a second a documents job embeds on its two CPU cores. */
+const CPU_PASSAGES_A_SECOND = 1.5;
+/** Model calls a documents run makes, each reading a section of up to six passages. */
+const EXTRACT_CALLS = 200;
+const PASSAGES_A_SECTION = 6;
+
+/** The warning for a selection of `files` readable files making about `passages`; null below it. */
+export const selectionWarning = (
+	files: number,
+	passages: number,
+): { strong: boolean; text: string } | null => {
+	if (files <= WARN.files && passages <= WARN.passages) return null;
+	const minutes = Math.max(1, Math.round(passages / CPU_PASSAGES_A_SECOND / 60));
+	const runs = Math.max(1, Math.ceil(passages / PASSAGES_A_SECTION / EXTRACT_CALLS));
+	const text =
+		`These ${files.toLocaleString('en')} files make about ${passages.toLocaleString('en')} passages: ` +
+		`on CPU, the first documents run embeds them in about ${minutes} minutes, and extraction reads ` +
+		`about ${EXTRACT_CALLS} sections a run, so their terms and processes reach the ontology over ` +
+		`about ${runs} ${runs === 1 ? 'run' : 'runs'}. Their passages are searchable after the first run.`;
+	const strong = files > WARN_STRONGLY.files || passages > WARN_STRONGLY.passages;
+	return {
+		strong,
+		text: strong
+			? `${text} Passages live in the cluster's OpenSearch, whose memory bounds them; ask an administrator first.`
+			: text,
+	};
 };

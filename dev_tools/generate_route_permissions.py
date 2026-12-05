@@ -31,6 +31,16 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
     "POST /api/graph/restore": ["checkpoint:restore"],
+    # Data owners and the system's owner: relate 1.5.0 cannot bound a statement's memory.
+    "GET /api/graph/stores": ["cypher:query"],
+    "POST /api/graph/query": ["cypher:query"],
+    "POST /api/terms/bulk": ["catalog:edit"],
+    "POST /api/commands/interpret": ["catalog:edit"],
+    "POST /api/commands/apply": ["catalog:edit"],
+    "POST /api/commands/cancel": ["catalog:edit"],
+    # A member's own commands only: the routes read and clear the caller's.
+    "GET /api/commands/history": ["catalog:edit"],
+    "DELETE /api/commands/history": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
@@ -68,6 +78,16 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/documents/items/{}/{}/reject": ["catalog:edit"],
     "POST /api/documents/{}/scan": ["catalog:edit"],
     "PUT /api/documents/{}/kinds": ["catalog:edit"],
+    # Adding documents has the owner's job read and index them, with the
+    # system's models: a Data owner's, as document:manage.
+    "GET /api/documents/entries": ["catalog:read"],
+    "POST /api/documents/entries": ["document:manage"],
+    "DELETE /api/documents/entries": ["document:manage"],
+    "POST /api/documents/run": ["document:manage"],
+    "POST /api/documents/files/count": ["document:manage"],
+    "POST /api/documents/classify": ["document:manage"],
+    "POST /api/documents/patterns": ["document:manage"],
+    "GET /api/project-files": ["document:manage"],
 }
 
 #: Routes upstream had that the Hopsworks app does not serve.

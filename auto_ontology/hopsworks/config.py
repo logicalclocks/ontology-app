@@ -21,14 +21,21 @@ D11, D12), each entry a project directory or a file::
 
     documents:
       - path: Resources/handbooks       # a directory, read with its subdirectories
-        kinds: [glossary, guide]        # required: glossary, guide or both
+        kinds: [glossary, guide]        # required: glossary, guide, both, or other
         include: ["*.pdf", "*.docx"]    # optional; every file when absent
         exclude: ["drafts/*"]           # optional
+        recursive: false                # optional, default true
         language: sv                    # optional, the documents' language
         scan: true                      # optional, default false
         role_addresses: [planering]     # optional, more role words
       - path: Resources/handbooks/codes.xlsx
         kinds: [glossary]
+      - path: Resources/notices
+        kinds: [other]                  # indexed for search only
+
+``other`` stands alone: such a document's passages are searched and cited,
+and nothing is extracted from it. ``recursive: false`` reads the files of
+the directory itself and none of its subdirectories.
 
 ``language`` at the top level names the system's language, as an ISO
 639-1 code such as ``sv``: what compile writes for the glossary is written
@@ -58,6 +65,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -79,8 +87,9 @@ FEATURE_GROUPS_SCHEMA = "feature_groups"
 SEMANTIC_MODES = ("FOLLOW", "PINNED")
 
 #: What the user says a document is (plan D11): a glossary, a guide (a
-#: how-to or handbook), or both.
-DOCUMENT_KINDS = ("glossary", "guide")
+#: how-to or handbook), both, or other, a document only searched.
+DOCUMENT_KINDS = ("glossary", "guide", "other")
+OTHER = "other"
 
 #: Keys of schema version 1 that version 2 does not have.
 _RETIRED_KEYS = ("mount_tables", "schemas", "table_regex")
@@ -153,12 +162,23 @@ class DocumentsEntry:
     #: Words a role e-mail address of these files may be made of, beside
     #: :data:`~auto_ontology.pii_detection.text.ROLE_WORDS`.
     role_addresses: tuple[str, ...] = ()
+    #: Whether the files of the directory's subdirectories are read too.
+    recursive: bool = True
 
 
 @dataclass(frozen=True)
 class SemanticProjectConfig:
+    """``root`` is set for an existing project the system adopted
+    (``adopted: true``), which compile writes into and deleting the system
+    keeps; ``None`` for the project the system creates at its own root."""
+
     name: str
     mode: str = "FOLLOW"
+    root: str | None = None
+
+    @property
+    def adopted(self) -> bool:
+        return self.root is not None
 
 
 @dataclass(frozen=True)
@@ -327,15 +347,58 @@ def _exclude(item: dict[str, Any], what: str) -> tuple[str, ...]:
     return tuple(name.strip() for name in found)
 
 
+#: The longest ``include`` or ``exclude`` pattern, as hopsworks-ee's
+#: ``Glob.MAX_LENGTH`` counts the factory's.
+MAX_PATTERN_LENGTH = 200
+
+
+def pattern_problem(pattern: str) -> str | None:
+    """Why ``pattern``, as written, cannot be one of a documents entry's
+    ``include`` or ``exclude``, by the rules hopsworks-ee's
+    ``Glob.problem``, the factory form and the CLI check each of a list
+    by; ``None`` when it can. It is empty or whitespace alone, starts or
+    ends with whitespace, which is what :meth:`str.isspace` counts (a
+    no-break space too), is longer than :data:`MAX_PATTERN_LENGTH`
+    characters, holds a control character, starts with ``/`` or has a
+    ``..`` part."""
+    if not pattern.strip():
+        return "A pattern is empty."
+    if pattern[0].isspace() or pattern[-1].isspace():
+        return "A pattern starts or ends with a space."
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        return f"A pattern is longer than {MAX_PATTERN_LENGTH} characters."
+    if any(unicodedata.category(char) == "Cc" for char in pattern):
+        return f"The pattern {pattern!r} holds a control character."
+    if pattern.startswith("/"):
+        return (
+            f"The pattern {pattern} is absolute; patterns match the path below "
+            "the directory."
+        )
+    if ".." in pattern.split("/"):
+        return f"The pattern {pattern} leaves the directory with .."
+    return None
+
+
 def _patterns(item: dict[str, Any], key: str, what: str) -> tuple[str, ...]:
+    """``item``'s ``key`` list, each pattern stripped of whitespace at its
+    ends and then checked; none when it is absent or empty, which restricts
+    nothing. No client saves a pattern with whitespace at an end
+    (:func:`pattern_problem`), and the loader stripped one before it
+    checked patterns as written, so an older file's keeps selecting what it
+    did."""
     found = item.get(key)
     if found is None:
         return ()
     if not isinstance(found, list) or not all(
-        isinstance(pattern, str) and pattern.strip() for pattern in found
+        isinstance(pattern, str) for pattern in found
     ):
         raise ConfigError(f"{what}: {key} must be a list of patterns")
-    return tuple(pattern.strip() for pattern in found)
+    stripped = tuple(pattern.strip() for pattern in found)
+    for pattern in stripped:
+        problem = pattern_problem(pattern)
+        if problem is not None:
+            raise ConfigError(f"{what}: {key}: {problem}")
+    return stripped
 
 
 def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
@@ -358,6 +421,7 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 "kinds",
                 "include",
                 "exclude",
+                "recursive",
                 "language",
                 "scan",
                 "role_addresses",
@@ -366,15 +430,9 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
         if unknown:
             raise ConfigError(f"{what}: unknown key {unknown[0]}")
         kinds = item.get("kinds")
-        if (
-            not isinstance(kinds, list)
-            or not kinds
-            or not set(kinds) <= set(DOCUMENT_KINDS)
-        ):
-            raise ConfigError(
-                f"{what}: kinds must name what the documents are, glossary, "
-                "guide or both, as in kinds: [glossary, guide]"
-            )
+        refused = kinds_problem(kinds)
+        if refused:
+            raise ConfigError(f"{what}: {refused}")
         language = item.get("language")
         if language is not None and not (
             isinstance(language, str) and language.strip()
@@ -383,6 +441,9 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
         scan = item.get("scan", False)
         if not isinstance(scan, bool):
             raise ConfigError(f"{what}: scan must be true or false")
+        recursive = item.get("recursive", True)
+        if not isinstance(recursive, bool):
+            raise ConfigError(f"{what}: recursive must be true or false")
         if any(entry.path == path for entry in entries):
             raise ConfigError(f"{what} is listed twice")
         entries.append(
@@ -394,9 +455,27 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 language=language.strip() if language else None,
                 scan=scan,
                 role_addresses=_role_words(item, what),
+                recursive=recursive,
             )
         )
     return tuple(entries)
+
+
+def kinds_problem(kinds: Any) -> str | None:
+    """Why ``kinds`` does not say what a document is; ``None`` when it does:
+    a non-empty list of ``glossary`` and ``guide``, or ``other`` alone."""
+    if (
+        not isinstance(kinds, list)
+        or not kinds
+        or not set(kinds) <= set(DOCUMENT_KINDS)
+    ):
+        return (
+            "kinds must name what the documents are, glossary, guide, both or "
+            "other, as in kinds: [glossary, guide]"
+        )
+    if OTHER in kinds and len(set(kinds)) > 1:
+        return "other stands alone: a document is read for terms or only searched"
+    return None
 
 
 #: A role word: letters, digits, ``-`` and ``_``, as an address's local part
@@ -441,9 +520,52 @@ def _semantic_project(raw: Any, system: str) -> SemanticProjectConfig:
     mode = str(raw.get("mode") or "FOLLOW").upper()
     if mode not in SEMANTIC_MODES:
         raise ConfigError(f"semantic_project.mode must be FOLLOW or PINNED, not {mode}")
+    adopted = raw.get("adopted", False)
+    if not isinstance(adopted, bool):
+        raise ConfigError("semantic_project.adopted must be true or false")
+    root = raw.get("root")
+    if adopted != (root is not None):
+        raise ConfigError(
+            "semantic_project.root and adopted: true go together: they name an "
+            "existing semantic project the system writes into"
+        )
+    if adopted:
+        root = _adopted_root(root)
+        if not raw.get("name"):
+            raise ConfigError("semantic_project.name must name the adopted project")
     return SemanticProjectConfig(
-        name=str(raw.get("name") or _valid_project_name(system)), mode=mode
+        name=str(raw.get("name") or _valid_project_name(system)), mode=mode, root=root
     )
+
+
+#: What a semantic project's root path starts with before its path in the
+#: Hopsworks project, as the semantic layer names it: a scheme and
+#: authority, ``/Projects/<project>/``.
+_PROJECT_DIRECTORY = re.compile(r"^(?:hdfs://[^/]*)?/*(?:Projects/[^/]+/)?")
+
+
+def _adopted_root(root: Any) -> str:
+    """``root`` of an adopted semantic project, made project-relative from
+    the root path the semantic layer gives too. Raises :class:`ConfigError`
+    for one that is not in the project, and for one in a member's home,
+    which the other members cannot read."""
+    if not isinstance(root, str):
+        raise ConfigError("semantic_project.root must be the project's root path")
+    relative = _PROJECT_DIRECTORY.sub("", root.strip()).strip("/")
+    if not relative:
+        raise ConfigError("semantic_project.root must be the project's root path")
+    parts = relative.split("/")
+    if "://" in relative or any(part in ("", ".", "..") for part in parts):
+        raise ConfigError(
+            f"semantic_project.root {root!r} must be a path in the project, such "
+            "as Resources/semantic/sales"
+        )
+    if parts[0] == "Users":
+        raise ConfigError(
+            f"semantic_project.root {root!r} is in a member's home, which the "
+            "other members cannot read"
+        )
+    return relative
 
 
 def _resolve(path: str) -> Path | None:
@@ -470,6 +592,13 @@ def _download(path: str) -> Path:
 def config_path() -> str:
     """Where the config lives: ``--config`` (via ``ONTOLOGY_CONFIG``) or ``./ontology.yaml``."""
     return os.environ.get("ONTOLOGY_CONFIG", "ontology.yaml")
+
+
+def config_file() -> Path:
+    """``ontology.yaml``, absolute: where it is found locally or under
+    ``/hopsfs``, else :func:`config_path` as given."""
+    path = config_path()
+    return (_resolve(path) or Path(path)).absolute()
 
 
 def system_directory() -> Path:
@@ -701,15 +830,23 @@ def current() -> OntologyConfig:
         if _installed:
             return load()
         if _current is None:
-            path = config_path()
             _current = CurrentFile(
-                (_resolve(path) or Path(path)).absolute(),
+                config_file(),
                 parse_file,
                 started=lambda: load(),
                 reader=partial(read_current, mount=_HOPSFS_MOUNT),
             )
         found = _current
     return found.get()
+
+
+def reread() -> None:
+    """Have the next :func:`current` read ``ontology.yaml``, which this
+    process just replaced."""
+    with _lock:
+        found = _current
+    if found is not None:
+        found.expire()
 
 
 def current_state() -> FileState | None:

@@ -107,6 +107,30 @@ describe('the Documents page', () => {
 		expect(setKinds).toHaveBeenLastCalledWith('doc-notice', null);
 	});
 
+	it('offers Other, which stands alone among the kinds', async () => {
+		listed();
+		const setKinds = vi.spyOn(documentsApi, 'setKinds').mockResolvedValue({
+			data: { ...NOTICE, kinds: ['other'], kinds_set_by: 'scientist' },
+		});
+		renderWithMe(<DocumentsSettingsPage />, EDITOR);
+
+		const notice = await card('wwi_returns_notice.pdf');
+		const other = within(notice).getByRole('checkbox', { name: 'Other' });
+		const guide = within(notice).getByRole('checkbox', { name: 'Guide' });
+		fireEvent.click(other);
+		expect((guide as HTMLInputElement).checked).toBe(false);
+		expect((other as HTMLInputElement).checked).toBe(true);
+		fireEvent.click(within(notice).getByRole('button', { name: /Save the kinds/ }));
+		await waitFor(() => expect(setKinds).toHaveBeenCalledWith('doc-notice', ['other']));
+		fireEvent.click(within(notice).getByRole('checkbox', { name: 'Glossary' }));
+		expect(
+			(within(notice).getByRole('checkbox', { name: 'Other' }) as HTMLInputElement).checked,
+		).toBe(false);
+		expect(screen.getByRole('link', { name: 'Data > Documents' }).getAttribute('href')).toBe(
+			'/data?view=documents',
+		);
+	});
+
 	it('lists what the documents state, filtered, each with its quote and file', async () => {
 		listed();
 		const items = vi.spyOn(documentsApi, 'items').mockResolvedValue({

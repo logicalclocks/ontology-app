@@ -33,6 +33,7 @@ _RONDB = "reads or writes RonDB only"
 _CHATS = "reads or writes a conversation's row in RonDB and the chat files"
 _DASHBOARD = "reads or writes the tiles' rows in RonDB and their result files"
 _NO_STORE = "touches no store: identity, project members, or a job start"
+_COMMANDS = "reads or writes the command history in RonDB and the previews held"
 _POST_READS = "a POST that only reads the graph"
 _DASHBOARD_QUERY = _DASHBOARD + ", and asks the semantic layer"
 _ALIAS_DECISION = (
@@ -81,6 +82,9 @@ EXCEPTIONS: dict[str, str] = {
         "after the acceptance"
     ),
     "GET /api/metric-drafts/{}": _RONDB,
+    "GET /api/commands/history": _COMMANDS,
+    "DELETE /api/commands/history": _COMMANDS,
+    "POST /api/commands/cancel": _COMMANDS,
     "GET /api/dashboard": _DASHBOARD,
     "POST /api/dashboard/tiles": _DASHBOARD_QUERY,
     "PATCH /api/dashboard/tiles/{}": _DASHBOARD,
@@ -92,6 +96,16 @@ EXCEPTIONS: dict[str, str] = {
     "PUT /api/documents/{}/kinds": (
         "reads the documents in the graph and writes an owner's request to RonDB"
     ),
+    # Adding documents touches ontology.yaml, the project's files and the
+    # jobs, never the graph.
+    "GET /api/documents/entries": "ontology.yaml, the project's files, the jobs",
+    "POST /api/documents/entries": "ontology.yaml and the jobs",
+    "DELETE /api/documents/entries": "ontology.yaml",
+    "POST /api/documents/run": "the jobs",
+    "POST /api/documents/files/count": "the project's files",
+    "POST /api/documents/classify": "the project's files and the fast model",
+    "POST /api/documents/patterns": "the project's files and the fast model",
+    "GET /api/project-files": "the project's files",
     "POST /api/metric-drafts/{}/confirm": (
         "saves and compiles in the semantic layer under its own lease, then "
         "mirrors the served build in a write of its own"
@@ -121,6 +135,17 @@ EXCEPTIONS: dict[str, str] = {
         "reads the generation the graph service serves, and the history's head"
     ),
     "GET /api/graph/history": "reads the history and lists the graph store's root",
+    "GET /api/graph/stores": (
+        "pins the served generation for the owner and finds the project's copy"
+    ),
+    "POST /api/commands/interpret": (
+        "reads what the view shows and proposes the command's operations, writing "
+        "nothing"
+    ),
+    "POST /api/graph/query": (
+        "reads the served generation or the project's copy on a reader thread, "
+        "never writes"
+    ),
     "POST /api/graph/restore": (
         "publishes a checkpoint under the lease, which it takes itself as a job does"
     ),

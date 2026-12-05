@@ -124,6 +124,67 @@
         "title": "AnswerSources",
         "type": "object"
       },
+      "ApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "description": "The id of the preview, from POST /api/commands/interpret.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Preview",
+            "type": "string"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "preview"
+        ],
+        "title": "ApplyRequest",
+        "type": "object"
+      },
+      "AvailableFile": {
+        "properties": {
+          "change": {
+            "title": "Change",
+            "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "change"
+        ],
+        "title": "AvailableFile",
+        "type": "object"
+      },
       "ChatCancelResponse": {
         "additionalProperties": true,
         "properties": {
@@ -176,6 +237,54 @@
           "question"
         ],
         "title": "ChatRequest",
+        "type": "object"
+      },
+      "ClassifyBody": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          },
+          "read_text": {
+            "default": true,
+            "title": "Read Text",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "title": "ClassifyBody",
+        "type": "object"
+      },
+      "ClearResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Cleared"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ClearResponse",
+        "type": "object"
+      },
+      "Cleared": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "Cleared",
         "type": "object"
       },
       "ColumnAttribute": {
@@ -997,6 +1106,42 @@
         "title": "ColumnSummary",
         "type": "object"
       },
+      "CommandRequest": {
+        "properties": {
+          "command": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Command",
+            "type": "string"
+          },
+          "process_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The process open in the Processes view.",
+            "title": "Process Id"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "command"
+        ],
+        "title": "CommandRequest",
+        "type": "object"
+      },
       "ConversationCreate": {
         "properties": {
           "title": {
@@ -1096,6 +1241,51 @@
           "id"
         ],
         "title": "CustomAnalysis",
+        "type": "object"
+      },
+      "CypherQuery": {
+        "properties": {
+          "limit": {
+            "default": 200,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "Values of the statement's $parameters.",
+            "title": "Parameters",
+            "type": "object"
+          },
+          "query": {
+            "description": "One Cypher statement that reads.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "enum": [
+                  "graph",
+                  "copy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "graph: the generation the app serves, for the system's owner only; copy: the project's copy. The owner's graph, everyone else's copy without.",
+            "title": "Store"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "CypherQuery",
         "type": "object"
       },
       "Dashboard": {
@@ -2533,6 +2723,13 @@
           "item": {
             "$ref": "#/components/schemas/DocumentItem"
           },
+          "next": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Next",
+            "type": "array"
+          },
           "position": {
             "title": "Position",
             "type": "integer"
@@ -2583,7 +2780,7 @@
       },
       "DocumentSummary": {
         "additionalProperties": true,
-        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.",
+        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.",
         "properties": {
           "error": {
             "anyOf": [
@@ -2595,6 +2792,29 @@
               }
             ],
             "title": "Error"
+          },
+          "extracted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted At"
+          },
+          "extraction_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Version"
           },
           "format": {
             "anyOf": [
@@ -2757,6 +2977,17 @@
             ],
             "title": "Scan Requested By"
           },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
           "status": {
             "anyOf": [
               {
@@ -2774,6 +3005,81 @@
           "path"
         ],
         "title": "DocumentSummary",
+        "type": "object"
+      },
+      "DocumentsJobStarted": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/DocumentsJobView"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "title": "DocumentsJobStarted",
+        "type": "object"
+      },
+      "DocumentsJobView": {
+        "description": "The system's documents job: whether it exists, whether the request\ncreated and started it, its quartz schedule and next run (null when it\nis not scheduled), and why it could not be made or started.",
+        "properties": {
+          "created": {
+            "default": false,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "started": {
+            "default": false,
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "exists"
+        ],
+        "title": "DocumentsJobView",
         "type": "object"
       },
       "DraftConfirmation": {
@@ -3166,6 +3472,245 @@
         "title": "EntitySpelling",
         "type": "object"
       },
+      "EntriesBody": {
+        "description": "Entries to add, each in place of one of its path; ``run`` starts the\ndocuments job once they are written.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryBody"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Entries",
+            "type": "array"
+          },
+          "run": {
+            "default": true,
+            "title": "Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "EntriesBody",
+        "type": "object"
+      },
+      "EntriesWritten": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EntryBody"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentsJobView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "EntriesWritten",
+        "type": "object"
+      },
+      "EntryBody": {
+        "description": "A ``documents`` entry of ``ontology.yaml``.",
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "role_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Addresses",
+            "type": "array"
+          },
+          "scan": {
+            "default": false,
+            "title": "Scan",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "kinds"
+        ],
+        "title": "EntryBody",
+        "type": "object"
+      },
+      "EntryList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "job": {
+            "$ref": "#/components/schemas/DocumentsJobView"
+          }
+        },
+        "required": [
+          "data",
+          "job"
+        ],
+        "title": "EntryList",
+        "type": "object"
+      },
+      "EntryView": {
+        "description": "An entry, the ids of the documents it owns that the path guard\nlets the app read, and, for one that could be listed, the files it\nselects that the documents job reads on its next run; ``files`` counts\nwhat was listed, null when it could not be (``error`` says why). An\nentry the guard refuses has no document.",
+        "properties": {
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableFile"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Document Ids",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "role_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Addresses",
+            "type": "array"
+          },
+          "scan": {
+            "default": false,
+            "title": "Scan",
+            "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "kinds"
+        ],
+        "title": "EntryView",
+        "type": "object"
+      },
       "ExplorationEdge": {
         "additionalProperties": true,
         "description": "Two tables connected by a foreign key. ``relationship_types`` names\nthe relationship kind behind the edge (``FOREIGN_KEY``), for labeling\nthe connection in the graph.",
@@ -3434,6 +3979,173 @@
           }
         },
         "title": "ExplorationRelatedNodes",
+        "type": "object"
+      },
+      "FileClass": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kinds",
+          "reason"
+        ],
+        "title": "FileClass",
+        "type": "object"
+      },
+      "FileClassList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FileClass"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FileClassList",
+        "type": "object"
+      },
+      "FileCount": {
+        "description": "What a selection takes, as\n:class:`~auto_ontology.documents.estimate.Count` says.",
+        "properties": {
+          "by_extension": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Extension",
+            "type": "object"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "left_out_sample": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out Sample",
+            "type": "array"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "matched_sample": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Sample",
+            "type": "array"
+          },
+          "passages_estimate": {
+            "title": "Passages Estimate",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "files",
+          "matched",
+          "readable",
+          "bytes",
+          "passages_estimate",
+          "by_extension",
+          "matched_sample",
+          "left_out_sample",
+          "truncated"
+        ],
+        "title": "FileCount",
+        "type": "object"
+      },
+      "FileCountResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FileCount"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FileCountResponse",
+        "type": "object"
+      },
+      "FilePatterns": {
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/FileCount"
+          },
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          }
+        },
+        "required": [
+          "include",
+          "exclude",
+          "explanation",
+          "count"
+        ],
+        "title": "FilePatterns",
+        "type": "object"
+      },
+      "FilePatternsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FilePatterns"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FilePatternsResponse",
         "type": "object"
       },
       "ForeignKeyRef": {
@@ -3749,6 +4461,166 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HistoryEntry": {
+        "description": "A command of the member's history of a view, with what became of it.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "count": {
+            "description": "Objects the preview changes in all.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the graph an apply was published in.",
+            "title": "Generation"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/OperationSummary"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What Apply and Cancel name, while the entry is proposed.",
+            "title": "Preview"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was refused, stale or expired, as the member was told.",
+            "title": "Reason"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedOperation"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "proposed",
+              "applied",
+              "cancelled",
+              "refused",
+              "stale",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tab",
+          "command",
+          "answer",
+          "operations",
+          "count",
+          "preview",
+          "state",
+          "generation",
+          "done",
+          "skipped",
+          "reason",
+          "created_at",
+          "decided_at"
+        ],
+        "title": "HistoryEntry",
+        "type": "object"
+      },
+      "HistoryPage": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "count",
+          "total"
+        ],
+        "title": "HistoryPage",
+        "type": "object"
+      },
       "IdRef": {
         "additionalProperties": true,
         "description": "``{\"id\": ...}`` \u2014 echoed by the delete endpoints to confirm the target.",
@@ -3764,8 +4636,51 @@
         "title": "IdRef",
         "type": "object"
       },
+      "InterpretResponse": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/HistoryEntry"
+          },
+          "operations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          }
+        },
+        "required": [
+          "answer",
+          "preview",
+          "operations",
+          "count",
+          "entry"
+        ],
+        "title": "InterpretResponse",
+        "type": "object"
+      },
       "KindsBody": {
-        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor null for what its ``documents`` entry says.",
+        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor ``other`` alone, or null for what its ``documents`` entry says.",
         "properties": {
           "kinds": {
             "anyOf": [
@@ -4355,6 +5270,29 @@
         "title": "ObjectPageResponse[TableColumns]",
         "type": "object"
       },
+      "OperationSummary": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "summary",
+          "count"
+        ],
+        "title": "OperationSummary",
+        "type": "object"
+      },
       "Owner": {
         "additionalProperties": true,
         "description": "A user or a group that can be chosen as an owner.\n\n``permissions`` is the ``resource:action`` list the account's role, or the\ngroup's role, grants. ``member_ids`` is empty for a user. For a group it\nis the caller when they belong to that group, and empty otherwise.\n``color`` is only set for a group.",
@@ -4566,6 +5504,104 @@
           "total"
         ],
         "title": "PagedListResponse[Tag]",
+        "type": "object"
+      },
+      "PatternsBody": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "request": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "request"
+        ],
+        "title": "PatternsBody",
+        "type": "object"
+      },
+      "ProjectFile": {
+        "properties": {
+          "dir": {
+            "title": "Dir",
+            "type": "boolean"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "dir",
+          "size"
+        ],
+        "title": "ProjectFile",
+        "type": "object"
+      },
+      "ProjectFileList": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFile"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "count",
+          "has_more"
+        ],
+        "title": "ProjectFileList",
         "type": "object"
       },
       "PromptBody": {
@@ -4929,6 +5965,39 @@
         "title": "SchemasPayload",
         "type": "object"
       },
+      "Selection": {
+        "description": "A file, or a directory with its subdirectories unless not\n``recursive``, and the shell patterns matched against a file's path\nbelow it, where ``*`` also matches ``/``.",
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "Selection",
+        "type": "object"
+      },
       "SemanticCompilationRun": {
         "additionalProperties": true,
         "description": "A semantic compilation pass as the compile job records it.\n\n``tables_done`` and ``tables_total`` count the tables of the database\nnamed in ``stage`` while it compiles, and are ``null`` in the stages that\nare not per table. ``outcome`` and ``finished_at`` are ``null`` until the\npass ends, and stay so for a pass that was stopped or killed.",
@@ -5167,6 +6236,24 @@
           "last_failure_at"
         ],
         "title": "SemanticStatusResponse",
+        "type": "object"
+      },
+      "SkippedOperation": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "reason"
+        ],
+        "title": "SkippedOperation",
         "type": "object"
       },
       "SourceEntityResolution": {
@@ -6950,6 +8037,28 @@
             ],
             "title": "Schema Names"
           },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
           "synonyms": {
             "anyOf": [
               {
@@ -7080,6 +8189,24 @@
           "dimensions"
         ],
         "title": "TermMetrics",
+        "type": "object"
+      },
+      "TermSkipped": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "TermSkipped",
         "type": "object"
       },
       "TermSummary": {
@@ -7227,6 +8354,70 @@
           }
         },
         "title": "TermUpdate",
+        "type": "object"
+      },
+      "TermsBulk": {
+        "properties": {
+          "action": {
+            "description": "certify: certify each Term's name and description; remove: reject each Term a document made.",
+            "enum": [
+              "certify",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "title": "TermsBulk",
+        "type": "object"
+      },
+      "TermsBulkResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TermsBulkResult"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TermsBulkResponse",
+        "type": "object"
+      },
+      "TermsBulkResult": {
+        "properties": {
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/TermSkipped"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "skipped"
+        ],
+        "title": "TermsBulkResult",
         "type": "object"
       },
       "TermsPageResponse": {
@@ -7874,6 +9065,259 @@
         "summary": "List Columns By Table",
         "tags": [
           "datasources"
+        ]
+      }
+    },
+    "/api/commands/apply": {
+      "post": {
+        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again. Each object the preview read is checked first,\na process's steps in their order among them: 409 when one changed\nsince, and nothing is written. An operation the graph no longer allows,\nsuch as an IS_A or a PART_OF that would close a cycle, added or\ncertified again after a rejection, is skipped with its reason. ``done``\nlists the summaries of the operations written, ``skipped`` the others\nwith the reason. What a command adds, renames or rewrites is certified\nas the caller's; removing what a document states rejects it, so the\ndocument does not state it again; removing what a person added deletes\nit. A preview is written once. 422 above 200 objects changed; 423 while\na job holds the ontology, and the preview can be applied again later.\n\nThe caller's history of the view keeps what became of the command:\n``applied`` with the generation the write was published in once it is\naccepted, ``expired`` for an id the app does not hold, ``stale`` for a\n409 on a changed object, ``refused`` for a 422; after a 423 it stays\n``proposed``.",
+        "operationId": "apply_command_api_commands_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Command Api Commands Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Command",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/cancel": {
+      "post": {
+        "description": "Drop the preview ``preview`` of ``POST /api/commands/interpret``\nwithout writing anything, and keep it ``cancelled`` in the caller's\nhistory of the view ``tab``. 409 when the app does not hold it for the\ncaller and the view, as for an apply: the entry is then ``expired``.",
+        "operationId": "cancel_command_api_commands_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Command Api Commands Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Command",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/history": {
+      "delete": {
+        "description": "Delete the caller's own commands in the view ``tab``, and drop the\npreviews held for them: none of them can be applied after. ``deleted``\ncounts the entries.",
+        "operationId": "clear_command_history_api_commands_history_delete",
+        "parameters": [
+          {
+            "description": "The view: taxonomy or processes.",
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "description": "The view: taxonomy or processes.",
+              "enum": [
+                "taxonomy",
+                "processes"
+              ],
+              "title": "Tab",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Command History",
+        "tags": [
+          "commands"
+        ]
+      },
+      "get": {
+        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applied`` with ``generation``, ``done`` and\n``skipped``, ``cancelled``, ``refused``, ``stale`` or ``expired`` with\n``reason``. A preview is held for 15 minutes and not across a restart of\nthe app; a proposed entry whose preview is not held any more is\n``expired``. The newest 200 entries of a member's view are kept.\n``total`` counts them.",
+        "operationId": "command_history_api_commands_history_get",
+        "parameters": [
+          {
+            "description": "The view: taxonomy or processes.",
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "description": "The view: taxonomy or processes.",
+              "enum": [
+                "taxonomy",
+                "processes"
+              ],
+              "title": "Tab",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows to skip before the page starts.",
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Rows to skip before the page starts.",
+              "minimum": 0,
+              "title": "Skip",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Command History",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/interpret": {
+      "post": {
+        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything to the ontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, a name matches\nnothing or several objects, which ``answer`` says with the candidates,\nor the Processes view has no process yet. ``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "operationId": "interpret_command_api_commands_interpret_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterpretResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Interpret Command",
+        "tags": [
+          "commands"
         ]
       }
     },
@@ -9225,7 +10669,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path. A document has its kinds (an owner's, ``kinds_set_by``, or its\n``documents`` entry's), its status and error, its pages with text,\nscanned, skipped and failed, its passages, whether a scan of it is\nasked for, and how many of its statements are extracted, certified and,\nfor a caller with ``catalog:edit``, rejected. The page counts are null\nwhen the feature group cannot be read.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -9240,6 +10684,195 @@
           }
         },
         "summary": "List Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/classify": {
+      "post": {
+        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed. A file it did not answer for is left out. 403\nfor a guarded path; 409 when the model does not answer.",
+        "operationId": "classify_files_api_documents_classify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileClassList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Files",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/entries": {
+      "delete": {
+        "description": "Remove the entry of ``path`` from ``ontology.yaml``'s ``documents``:\nthe documents job's next run takes the passages and statements of its\nfiles out, unless another entry covers them. Answers the entries left.\n404 for no such entry, 409 while ``ontology.yaml`` keeps changing.",
+        "operationId": "remove_entry_api_documents_entries_delete",
+        "parameters": [
+          {
+            "description": "The path of the entry to remove.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The path of the entry to remove.",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Entry",
+        "tags": [
+          "documents"
+        ]
+      },
+      "get": {
+        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns that the path guard lets the app read (``GET /api/documents``\ndescribes them), none for an entry it refuses, whose ``error`` says\nwhy, and, listed now, the files it selects that the documents job\nreads on its next run: ``new`` ones and ``changed`` ones. ``job`` is\nthe documents job, with its schedule and next run, or with ``error``,\na job under its name that is not this system's. No file is available\nwhen the documents feature group cannot be read.",
+        "operationId": "list_entries_api_documents_entries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Entries",
+        "tags": [
+          "documents"
+        ]
+      },
+      "post": {
+        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. Answers the entries\nwritten and the job. 403 for a guarded path, 409 while ``ontology.yaml``\nkeeps changing or for a job under the documents job's name that is not\nthis system's, 422 for an entry its contract refuses.",
+        "operationId": "add_entries_api_documents_entries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Entries",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/files/count": {
+      "post": {
+        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. A file or directory below ``path`` the path\nguard refuses is left out of all of it. 403 for a guarded path.",
+        "operationId": "count_files_api_documents_files_count_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileCountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Count Files",
         "tags": [
           "documents"
         ]
@@ -9381,7 +11014,7 @@
     },
     "/api/documents/items/{kind}/{item_id}/certify": {
       "post": {
-        "description": "Certify, as the caller, a statement of a document. A certified Term of\na document is certified in name and description; a certified addition\ncertifies the description it gave. 404 when no statement of the kind\nhas the id.",
+        "description": "Certify, as the caller, a statement of a document. A certified Term of\na document is certified in name and description; a certified addition\ncertifies the description it gave. 404 when no statement of the kind\nhas the id; 409 with the reason, leaving it rejected, for a rejected\n``IS_A`` or ``PART_OF`` that would close a cycle of its kind.",
         "operationId": "certify_document_item_api_documents_items__kind___item_id__certify_post",
         "parameters": [
           {
@@ -9483,6 +11116,48 @@
         ]
       }
     },
+    "/api/documents/patterns": {
+      "post": {
+        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory, not\ntheir content. 403 for a guarded path; 409 when the model does not\nanswer, or answers a pattern an entry cannot take, or more than 20 in\na list, which refuses the whole answer.",
+        "operationId": "files_patterns_api_documents_patterns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatternsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePatternsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Files Patterns",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/documents/processes": {
       "get": {
         "description": "The processes the documents state, by name, each with its steps in\norder, the role performing each step and the systems it uses; and\n``rules``, the business rules the processes' documents state, each\nonce, with the documents stating it. Every one has its review state\nand citation, quoted for a caller who may read the passages. Rejected\nstatements are listed for a caller with ``catalog:edit`` only.",
@@ -9505,9 +11180,31 @@
         ]
       }
     },
+    "/api/documents/run": {
+      "post": {
+        "description": "Start the documents job now, created first from the ingest job's\nconfiguration when the system has none, so that the files the entries\nselect are read without waiting for its next scheduled run. Nothing\nis started while a run of it is queued or running. 409 for a job under\nits name that is not this system's.",
+        "operationId": "run_documents_api_documents_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentsJobStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's. The document returned has the kinds the next run\nreads it as. 404 for an unknown document, 422 for an empty list or\nanother kind than ``glossary`` and ``guide``.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {
@@ -10239,6 +11936,50 @@
         ]
       }
     },
+    "/api/graph/query": {
+      "post": {
+        "description": "Run one Cypher statement that reads, and return its rows: for a\nData owner and for the system's owner, whatever their role.\n\nThe system's owner reads the generation the app serves (``graph``) or\nthe project's copy (``copy``), by default the first; a Data owner who\nis not, the project's copy, which leaves out what an Observer may not\nsee.\nNothing is written: both are opened read-only, and relate refuses a\nstatement that writes.\n\nThe statement and the reading of its rows run for at most 10 s.\n``rows`` holds at most ``limit`` rows, each a list of values in the\norder of ``columns``: a node as its ``labels`` and ``properties``, a\nrelationship as its ``type`` and ``properties``, a path as its\n``nodes`` and ``relationships``. ``truncated`` says that rows were left\nout, or a value whose JSON is longer than 4,096 characters was cut, or\nthe rows stopped before the columns and rows, as JSON, passed 2 MiB.\n``store``, ``generation`` and ``checkpoint_id`` say what was read,\n``ms`` how long the statement took.\n\nThe statement runs with ``LIMIT <limit + 1>`` appended, which stops\nrelate at the rows asked for; one that ends with a ``LIMIT`` of its\nown runs as written when that is at most ``limit``. Either runs only\nwhen relate's plan of it shows that ``LIMIT`` capping all of its rows.\n\n400 with relate's message for a statement it refuses or fails, for\n``LOAD CSV`` and for a call of a procedure other than those that read\nthe graph (``db.labels``, ``db.propertyKeys``,\n``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,\n``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,\n``dbms.info``), wherever they are in the statement, and for ``CALL``\nfollowed by any other dotted name, or by a name and ``(``; a comment or\na string literal is not read. 400 too for a statement relate cannot\ntake the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its\nown above ``limit`` or a procedure call without ``YIELD``, and for a\n``UNION`` of the statement's own branches outside a subquery, the last\nof which alone the appended ``LIMIT`` caps. 403 for a member who is\nneither a Data owner nor the system's owner, and for ``graph`` from any\nmember but the owner; 408 past the time limit; 409\nbefore a job has built the project's copy; 429 while the pod runs two\nstatements, or one on the graph store; 503 when the app serves no\ngraph.",
+        "operationId": "query_graph_api_graph_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Query Graph Api Graph Query Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
     "/api/graph/restore": {
       "post": {
         "description": "Publish an earlier generation of the ontology graph again, as the next\ngeneration, and serve it.\n\nThe generation is named by its ``checkpoint_id`` in the history (GET\n/api/graph/history); its directory must still be in the graph store's\nroot, as retention left it or as a copy put back there under its\n``checkpoint-<id>`` name. It is verified against the manifest digest the\nhistory recorded, published under the writer's lease as the generation\nafter the current head and the first of a new epoch, and served; the\ngeneration it replaces stays in the history and can be restored in turn.\nThe vectors are reconciled with it in the background, and a job checks\nthem against it when it starts.\n\nReturns the new generation's ``checkpoint_id``, ``generation`` and\n``epoch``, and the ``restored_from`` id and ``restored_generation``. 404\nwhen the history has no accepted, retired or lost generation of that id,\nor its directory is not in the store root; 409 when the directory does\nnot verify, or this build cannot read its graph model, relate version or\nstore format; 423 while a job holds the lease; 503 when the app serves\nno graph.",
@@ -10283,9 +12024,33 @@
         ]
       }
     },
+    "/api/graph/stores": {
+      "get": {
+        "description": "What the caller's Cypher statements read (POST /api/graph/query):\na Data owner's or the system owner's, 403 for any other member.\n\n``owner`` is whether the caller is the system's owner, the member the\napp runs as. ``stores`` lists what they may read, the default first:\nfor the owner ``graph``, the generation the app serves, then ``copy``;\nfor a Data owner who is not, ``copy`` only, the project's copy of the\nnewest generation that has one. Each has its ``generation`` and\n``checkpoint_id``, ``null`` for a copy not built yet.",
+        "operationId": "get_graph_stores_api_graph_stores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Graph Stores Api Graph Stores Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Graph Stores",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
     "/api/me": {
       "get": {
-        "description": "The verified caller: Hopsworks username, ontology role and its permissions.",
+        "description": "The verified caller: Hopsworks username, ontology role and its\npermissions, with those the system's owner holds besides for the\nowner.",
         "operationId": "me_api_me_get",
         "responses": {
           "200": {
@@ -10488,6 +12253,75 @@
         "summary": "List Owners",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/project-files": {
+      "get": {
+        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path; ``has_more``, whether items follow the page, and\n``count``, how many it shows, null when the listing stopped before its\nend once it found an item after the page. A path the guard refuses is\nleft out of a listing, and ``Users`` lists the owner's home alone. 403\nfor such a path, 404 for nothing there.",
+        "operationId": "list_project_files_api_project_files_get",
+        "parameters": [
+          {
+            "description": "A directory of the project.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A directory of the project.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectFileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Files",
+        "tags": [
+          "documents"
         ]
       }
     },
@@ -11532,7 +13366,7 @@
     },
     "/api/terms": {
       "get": {
-        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
+        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter. *certified* keeps the Terms whose name and description\nare both certified, or with ``false`` the others. Each Term carries its\n``source``, ``document`` for a Term a document made and ``semantic``\nfor one compile made for a table, and a document's Term its review\n``state``.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
         "operationId": "list_terms_api_terms_get",
         "parameters": [
           {
@@ -11607,6 +13441,24 @@
               "description": "glossary: the Terms a document made or defines, or a person edited or certified; data: the Terms that only stand for a table. Every Term without.",
               "title": "View"
             }
+          },
+          {
+            "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+            "in": "query",
+            "name": "certified",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+              "title": "Certified"
+            }
           }
         ],
         "responses": {
@@ -11632,6 +13484,48 @@
           }
         },
         "summary": "List Terms",
+        "tags": [
+          "terms"
+        ]
+      }
+    },
+    "/api/terms/bulk": {
+      "post": {
+        "description": "Certify or remove up to 200 Terms as the caller, in one write of the\nontology, published once.\n\n``certify`` certifies each Term's name and description; a Term a\ndocument made is certified in its review, as certifying its statement\ndoes. ``remove`` rejects each Term a document made: it is kept, so its\ndocument does not propose it again, and no longer listed. A Term from\ndata stands for a table and is skipped, since compile makes it again.\n\n``done`` lists the ids changed, ``skipped`` the others with the reason,\neach in the order asked; an id no Term has is skipped. 422 above 200\nids or for another action; 423 while a job holds the ontology.",
+        "operationId": "bulk_terms_api_terms_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermsBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermsBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Terms",
         "tags": [
           "terms"
         ]

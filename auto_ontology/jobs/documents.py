@@ -5,9 +5,20 @@
 graph (HWORKS-3942 plan D7).
 
 The files of ``ontology.yaml``'s ``documents`` entries are listed as the
-member who runs the job (:mod:`auto_ontology.documents.sources`); each new
-or changed one, and one whose entry's language or role addresses changed,
-is read, split, cleared of personal identifiers
+member who runs the job (:mod:`auto_ontology.documents.sources`), each
+entry once the app's path guard takes it
+(:mod:`auto_ontology.documents.guard`): an entry it refuses is a failure of
+the run, its files are neither listed nor read, and they keep their
+documents as an entry's that cannot be listed do. So is each file and
+directory a listing finds below an entry: one the guard refuses is not
+read, nor listed when it is a directory, and is named in the report's
+``skipped``, without failing the run. A document the job read before is
+checked again before it is queued for extraction and before its file is
+downloaded for it: one the guard refuses now, or whose entry it refuses
+or no entry selects, is named in ``skipped`` and neither read nor sent to
+a model, while its passages and statements stay. Each new or changed
+file, and one whose entry's language or role addresses changed, is read,
+split, cleared of personal identifiers
 (:mod:`auto_ontology.pii_detection.text`), embedded in the system's
 embedding mode and upserted into the passages feature group, and its
 passages from before that it no longer has are deleted
@@ -40,8 +51,8 @@ the listed size is missing or stale, and is considered again once
 downloaded, or whose passages cannot be embedded or written, is left as it
 was for the next run. The run's report, :class:`Report`, is logged and written to
 ``documents/runs/`` in the system directory. The exit code is non-zero when
-a document failed, an entry could not be listed, the vision model was
-refused or a model call of a document's extraction failed.
+a document failed, an entry was refused or could not be listed, the vision
+model was refused or a model call of a document's extraction failed.
 
 Runs under its own lease, ``documents``, so two runs never scan the same
 page. Then, under the pipeline lease, the second half
@@ -50,9 +61,10 @@ graph are not of its passages as they are now (:func:`extraction_key`) and
 of :data:`~auto_ontology.documents.extract.EXTRACTION_VERSION` is extracted
 (:mod:`auto_ontology.documents.extraction`), at most ``--extract-calls``
 model calls a run, the rest on the next run, and written
-(:mod:`auto_ontology.dal.documents`); one a model call failed on keeps
-what the graph holds of it, and stays to extract, until a run extracts it
-whole; one held for a definition the run did not have yet is written and
+(:mod:`auto_ontology.dal.documents`); a document of kind ``other`` is
+never extracted, and leaves the graph as a gone one does; one a model call
+failed on keeps what the graph holds of it, and stays to extract, until a
+run extracts it whole; one held for a definition the run did not have yet is written and
 stays to extract once more; a document gone, or that failed to read, is
 taken out of the graph. The documents to extract go in the order the last
 :data:`HISTORY_RUNS` run reports give: first those none of them left
@@ -69,8 +81,9 @@ time none is configured or recorded.
 
 Every changed document is split before any is embedded, and the run logs
 and reports how many passages it will embed and how long that takes at
-the rate of the system's embedding mode (:data:`EMBED_RATES`), beside how
-long it took.
+the rate of the system's embedding mode
+(:data:`~auto_ontology.documents.estimate.EMBED_RATES`), beside how long it
+took.
 
 When the extraction changed what compile reads (a Term, a description or
 a synonym) and semantic compilation is on, the compile job is started once
@@ -96,6 +109,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from auto_ontology.documents.estimate import embed_rate
+from auto_ontology.documents.guard import Guard, PathRefused
 from auto_ontology.documents.model import (
     SCAN,
     DocumentError,
@@ -124,6 +139,7 @@ from auto_ontology.documents.sources import (
     covered,
     decide,
     entry_of,
+    guarded,
     owned,
     split_version,
 )
@@ -134,6 +150,7 @@ from auto_ontology.documents.store import (
     DocumentRow,
     DocumentStore,
     PassageRow,
+    same_modified,
 )
 from auto_ontology.documents.extract import EXTRACTION_VERSION, Model
 from auto_ontology.documents.extraction import (
@@ -144,7 +161,7 @@ from auto_ontology.documents.extraction import (
     nearest_by,
 )
 from auto_ontology.documents.extract import reading_order
-from auto_ontology.documents.items import term_id
+from auto_ontology.documents.items import GLOSSARY, GUIDE, term_id
 from auto_ontology.documents.writes import DocumentInfo
 from auto_ontology.hopsworks.config import DocumentsEntry, OntologyConfig
 from auto_ontology.pii_detection.text import redact
@@ -157,16 +174,6 @@ HISTORY_RUNS = 20
 DOCUMENTS_LEASE = "documents"
 #: Pages a run sends to the vision model unless ``--scan-pages`` says.
 SCAN_PAGES = 200
-#: Passages of about 800 characters embedded a second, by embedding mode
-#: (plan section 7 item 9): an endpoint of the OpenAI API, the gateway's or
-#: an external one, 100 (OpenAI's text-embedding-3-small answered 128 and
-#: 395 a second through this client, HWORKS-3942 P3); a deployment of the
-#: project as one of two CPU cores, a hypothesis until a cluster measures it.
-EMBED_RATES = {"gateway": 100.0, "external": 100.0, "deployment": 1.5, "local": 1.5}
-#: Passages a second a CPU core embeds in the job's own process: 1.5 on a
-#: job's two cores (HWORKS-3942 P0).
-CPU_RATE_PER_CORE = 0.75
-
 #: ``texts -> vectors``, each text embedded as a passage.
 Embed = Callable[[list[str]], list[Sequence[float] | None]]
 
@@ -201,6 +208,10 @@ class Report:
     compile: str | None = None
     refused: str | None = None
     failures: list[dict[str, str]] = field(default_factory=list)
+    #: The files and directories below an entry that the path guard
+    #: refuses, and the stored documents extraction does not read
+    #: (:meth:`DocumentsRun.stored_refusal`), each with why.
+    skipped: list[dict[str, str]] = field(default_factory=list)
     #: Document ids read in this run.
     changed: list[str] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
@@ -240,8 +251,10 @@ class DocumentsRun:
     ``files`` lists and reads the project's files, ``store`` holds the rows,
     ``embed`` embeds passages, ``vision`` makes the vision reader,
     ``index_hashes`` (directories to path to hash) reads the sync indexes,
-    and ``requests`` are an owner's requests by document id
-    (:func:`auto_ontology.dal.document_requests.requests`).
+    ``requests`` are an owner's requests by document id
+    (:func:`auto_ontology.dal.document_requests.requests`), and ``guard``
+    the path guard each entry passes before it is listed, by default one
+    that opens no member's home.
     """
 
     def __init__(
@@ -258,8 +271,10 @@ class DocumentsRun:
         scan_pages: int = SCAN_PAGES,
         max_bytes: int = MAX_BYTES,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        guard: Guard = Guard(None, None),
     ) -> None:
         self.config = config
+        self._guard = guard
         self.files = files
         self.store = store
         self._embed = embed
@@ -287,7 +302,14 @@ class DocumentsRun:
         unlisted: list[DocumentsEntry] = []
         for entry in self.config.documents:
             try:
-                listed = self.files.list(entry.path)
+                self._guard.entry(entry.path, entry.recursive)
+            except PathRefused as refused:
+                logger.error("Not reading %s: %s", entry.path, refused)
+                unlisted.append(entry)
+                report.fail(entry.path, f"refused: {refused}")
+                continue
+            try:
+                listed = self.files.list(entry.path, entry.recursive, keep=self._kept)
             except Exception as error:
                 logger.exception("Could not list %s", entry.path)
                 unlisted.append(entry)
@@ -385,6 +407,31 @@ class DocumentsRun:
         )
         return report
 
+    def _kept(self, info: FileInfo) -> bool:
+        """Whether the guard lets the run read ``info``, a file or directory
+        a listing found below an entry; one it refuses is named once in the
+        report's ``skipped``."""
+        reason = self._guard.refusal(info.path)
+        if reason is None:
+            return True
+        self.skip(info.path, reason)
+        return False
+
+    def skip(self, path: str, reason: str) -> None:
+        """Name ``path`` in the report's ``skipped`` once, with ``reason``."""
+        if all(skipped["path"] != path for skipped in self.report.skipped):
+            logger.warning("Not reading %s: %s", path, reason)
+            self.report.skipped.append({"path": path, "reason": reason})
+
+    def stored_refusal(self, path: str) -> str | None:
+        """Why the file of a stored document at ``path`` may not be read
+        now: no entry selects it, or
+        :func:`~auto_ontology.documents.sources.guarded` refuses it; ``None``
+        when it may."""
+        if entry_of(path, self.config.documents) is None:
+            return "no documents entry selects it"
+        return guarded(path, self.config.documents, self._guard)
+
     def _document(
         self,
         info: FileInfo,
@@ -437,14 +484,15 @@ class DocumentsRun:
 
     def estimate(self, passages: int) -> None:
         """Log and report how long embedding ``passages`` takes at the rate
-        of the system's embedding mode (:data:`EMBED_RATES`)."""
+        of the system's embedding mode
+        (:func:`~auto_ontology.documents.estimate.embed_rate`)."""
         mode = self.config.embedding.mode
         if mode == "cpu":
             from auto_ontology.hopsworks.embedding_cpu import cores
 
-            rate = CPU_RATE_PER_CORE * cores()
+            rate = embed_rate(mode, cores())
         else:
-            rate = EMBED_RATES.get(mode, EMBED_RATES["deployment"])
+            rate = embed_rate(mode)
         seconds = passages / rate
         self.report.embed_estimate = {
             "passages": passages,
@@ -518,7 +566,9 @@ class DocumentsRun:
         now = replace(
             row,
             size_bytes=info.size,
-            modified_at=info.modified,
+            modified_at=row.modified_at
+            if same_modified(row.modified_at, info.modified)
+            else info.modified,
             source_hash=index_hash or row.source_hash,
             content_hash=content_hash or row.content_hash,
             kinds=",".join(entry.kinds),
@@ -808,9 +858,14 @@ class DocumentsRun:
 
     def pending(self, row: DocumentRow) -> Pending:
         """What extraction reads of the document of ``row``: as this run
-        read it, or else its file read again and its passages as stored."""
+        read it, or else its file read again and its passages as stored.
+        Raises :class:`PathRefused` before a download
+        :meth:`stored_refusal` refuses."""
         found = self.read_documents.get(row.document_id)
         if found is None:
+            refusal = self.stored_refusal(row.path)
+            if refusal is not None:
+                raise PathRefused(refusal)
             document = read(
                 row.path,
                 self.files.read(row.path, self._max_bytes),
@@ -891,15 +946,21 @@ def extract_and_write(
     that are gone or failed out of it, extract the readable ones whose
     statements are not of their current version, within ``budget`` model
     calls, in the order ``history`` (the ``extraction`` of recent run
-    reports, oldest first) gives, and write them. Returns the run report's
-    ``extraction``, whose ``compile_inputs_changed`` says whether what
-    compile reads changed: a Term, a description or a synonym."""
+    reports, oldest first) gives, and write them. One
+    :meth:`DocumentsRun.stored_refusal` refuses is named in the run
+    report's ``skipped`` instead and keeps its statements. Returns the run
+    report's ``extraction``, whose ``compile_inputs_changed`` says whether
+    what compile reads changed: a Term, a description or a synonym."""
     from auto_ontology.dal import documents as graph
 
     started = time.perf_counter()
     before = graph.compile_inputs()
     rows = run.store.documents()
-    readable = {i: row for i, row in rows.items() if row.status == "read"}
+    readable = {
+        i: row
+        for i, row in rows.items()
+        if row.status == "read" and {GLOSSARY, GUIDE} & set(_kinds(row))
+    }
     done = graph.extracted()
     removed = graph.remove_documents([i for i in done if i not in readable])
     last_failed, was_held = _history(history)
@@ -918,6 +979,10 @@ def extract_and_write(
     pending: list[Pending] = []
     failed: list[dict[str, str]] = []
     for row in waiting:
+        refusal = run.stored_refusal(row.path)
+        if refusal is not None:
+            run.skip(row.path, refusal)
+            continue
         try:
             pending.append(
                 replace(
@@ -1122,6 +1187,7 @@ def main(argv: list[str]) -> int:
 
     from auto_ontology.dal import document_requests
     from auto_ontology.documents.extract import LangchainModel
+    from auto_ontology.documents.guard import configured
     from auto_ontology.documents.sources import DatasetFiles, IndexHashes
     from auto_ontology.hopsworks.client import feature_store, login
     from auto_ontology.hopsworks.config import load, system_directory
@@ -1163,6 +1229,7 @@ def main(argv: list[str]) -> int:
             requests=asked,
             scan_pages=args.scan_pages,
             max_bytes=args.max_bytes,
+            guard=configured(),
         )
         report = run.run()
         document_requests.scans_done(report.scans_done)

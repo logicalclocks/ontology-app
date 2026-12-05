@@ -23,6 +23,31 @@
     "store_attribute_descriptions": "(descriptions: 'dict[str, str]') -> 'int'",
     "update_column_attribute": "(attr_id: 'str', term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, certified: 'bool | None' = None, modified_by: 'str | None' = None, touch: 'bool' = False) -> 'dict[str, Any] | None'"
   },
+  "command_history": {
+    "clear": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
+    "count_entries": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
+    "entries": "(username: 'str', system: 'str', tab: 'str', *, skip: 'int' = 0, limit: 'int' = 200) -> 'list[dict[str, Any]]'",
+    "record": "(*, username: 'str', system: 'str', tab: 'str', command: 'str', answer: 'str', operations: 'Sequence[dict[str, Any]]', objects: 'int', preview: 'str | None') -> 'dict[str, Any]'",
+    "settle": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str', state: 'str', generation: 'int | None' = None, outcome: 'dict[str, Any] | None' = None, reason: 'str | None' = None) -> 'bool'"
+  },
+  "commands": {
+    "add_link": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]', *, by: 'str | None') -> 'str | None'",
+    "add_rule": "(document_id: 'str | None', text: 'str', *, by: 'str | None') -> 'str'",
+    "add_step": "(process: 'dict[str, Any]', text: 'str', *, by: 'str | None') -> 'str'",
+    "decide_links": "(kind: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
+    "decide_nodes": "(label: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
+    "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[tuple[str, str], str]'",
+    "hierarchy": "() -> 'list[dict[str, Any]]'",
+    "links_between": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]') -> 'list[dict[str, Any]]'",
+    "place_steps": "(process_id: 'str', order: 'list[str]') -> 'None'",
+    "processes": "() -> 'list[dict[str, Any]]'",
+    "remove_links": "(kind: 'str', ids: 'Iterable[str]', *, by: 'str | None') -> 'dict[str, str]'",
+    "remove_node": "(label: 'str', node_id: 'str', *, by: 'str | None') -> 'str | None'",
+    "rewrite": "(label: 'str', node_id: 'str', values: 'dict[str, Any]', *, by: 'str | None') -> 'bool'",
+    "roles": "() -> 'list[dict[str, Any]]'",
+    "rules": "() -> 'list[dict[str, Any]]'",
+    "terms": "() -> 'list[dict[str, Any]]'"
+  },
   "custom_analyses": {
     "CustomAnalysisNameConflict": "class(Exception)",
     "count_custom_analyses": "(*, search: 'str | None' = None) -> 'int'",
@@ -87,10 +112,13 @@
     "set_kinds": "(document_id: 'str', path: 'str', kinds: 'Sequence[str] | None', *, by: 'str | None') -> 'dict[str, Any]'"
   },
   "documents": {
+    "ClosesCycle": "class(Exception)",
     "WriteCounts": "class(object)",
     "broader_and_narrower": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "certify": "(kind: 'str', item_id: 'str', *, by: 'str | None') -> 'dict[str, Any] | None'",
+    "closing": "(kind: 'str', ids: 'Iterable[str]') -> 'set[str]'",
     "compile_inputs": "() -> 'str'",
+    "decide_terms": "(term_ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "document_graph": "(*, rejected: 'bool' = False) -> 'dict[str, list[dict[str, Any]]]'",
     "documents": "() -> 'list[dict[str, Any]]'",
     "drop_undefined": "(keep: 'Iterable[str]' = ()) -> 'int'",
@@ -283,9 +311,10 @@
   },
   "terms": {
     "build_term_table_maps": "(pairs: 'list[dict[str, Any]]') -> 'tuple[dict[str, set[str]], dict[str, set[str]]]'",
+    "certify_terms": "(term_ids: 'Iterable[str]', *, by: 'str | None') -> 'list[str]'",
     "count_column_attributes_by_term_id": "(term_id: 'str', zone_ids: 'list[str] | None' = None) -> 'int'",
-    "count_terms": "(zone_ids: 'list[str] | None' = None, search: 'str | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None, *, view: 'str | None' = None) -> 'int'",
-    "fetch_all_terms": "(zone_ids: 'list[str] | None' = None, search: 'str | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None, *, skip: 'int' = 0, limit: 'int | None' = None, view: 'str | None' = None) -> 'list[dict[str, Any]]'",
+    "count_terms": "(zone_ids: 'list[str] | None' = None, search: 'str | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None, *, view: 'str | None' = None, certified: 'bool | None' = None) -> 'int'",
+    "fetch_all_terms": "(zone_ids: 'list[str] | None' = None, search: 'str | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None, *, skip: 'int' = 0, limit: 'int | None' = None, view: 'str | None' = None, certified: 'bool | None' = None) -> 'list[dict[str, Any]]'",
     "fetch_all_terms_and_attributes": "(zone_ids: 'list[str] | None' = None) -> 'tuple[list[dict[str, Any]], list[dict[str, Any]]]'",
     "fetch_column_attribute_counts": "(zone_ids: 'list[str] | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None, term_ids: 'list[str] | None' = None) -> 'list[dict[str, Any]]'",
     "fetch_column_attributes_by_term_id": "(term_id: 'str', zone_ids: 'list[str] | None' = None, *, skip: 'int' = 0, limit: 'int | None' = None) -> 'list[dict[str, Any]]'",
@@ -309,6 +338,7 @@
     "in_glossary": "(term: 'str' = 't') -> 'str'",
     "semantic_layer_calculated": "() -> 'bool'",
     "term_is_in_scope": "(term_id: 'str', zone_ids: 'list[str] | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None) -> 'bool'",
+    "term_origins": "(term_ids: 'Iterable[str]') -> 'dict[str, dict[str, Any]]'",
     "update_term": "(term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, name_certified: 'bool | None' = None, description_certified: 'bool | None' = None, owner_id: 'str | None' = None, set_owner: 'bool' = False, modified_by: 'str | None' = None, touch: 'bool' = False) -> 'dict[str, Any] | None'",
     "upsert_table_term": "(name: 'str', description: 'str', table_id: 'str', synonyms: 'list[str] | None' = None, fallback_reason: 'str | None' = None) -> 'tuple[str, str] | None'"
   },

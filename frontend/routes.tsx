@@ -76,6 +76,11 @@ const AgentSettingsPage = lazy(() =>
 		default: m.AgentSettingsPage,
 	})),
 );
+const CypherSettingsPage = lazy(() =>
+	import('@/pages/settings/cypher/CypherSettingsPage').then((m) => ({
+		default: m.CypherSettingsPage,
+	})),
+);
 
 /** Every member reads the Documents page; the other settings are an admin's. */
 const SettingsIndex = () => {
@@ -172,6 +177,14 @@ export const router = createHashRouter([
 						element: admin(<SemanticCompilationPage />),
 					},
 					{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
+					{
+						path: 'cypher',
+						element: (
+							<RequirePermission permission={Permission.CypherQuery}>
+								<CypherSettingsPage />
+							</RequirePermission>
+						),
+					},
 				],
 			},
 			{ path: '*', element: <Navigate to="/" replace /> },

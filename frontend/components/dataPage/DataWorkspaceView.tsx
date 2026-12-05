@@ -3,13 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { BackPanelLayout } from '@/common/BackPanelLayout';
 import type { NodePatch } from '@/api/types';
 import type { BreadcrumbItem } from '@/common/Breadcrumbs';
 import { EmptyState } from '@/common/EmptyState';
-import { IconName } from '@/common/icons';
+import { Icon, IconName } from '@/common/icons';
+import { DocumentsDataView } from '@/components/documents/DocumentsDataView';
+import { DOCUMENTS_VIEW } from '@/lib/documents';
 import { useBreadcrumbTrail } from '@/contexts/BreadcrumbContext';
 import { SkeletonBlock, SkeletonCard, SkeletonRows } from '@/common/Skeleton';
 import { DataModels } from '@/enums/datasources';
@@ -37,6 +39,19 @@ import {
 import { datasources } from '@/api/datasources';
 
 export type DataWorkspaceViewProps = Record<string, never>;
+
+const DocumentsLink = ({ selected }: { selected: boolean }) => (
+	<Link
+		to={DOCUMENTS_VIEW}
+		aria-current={selected ? 'page' : undefined}
+		className={`mx-3 mb-2 flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium sm:mx-4 ${
+			selected ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/90'
+		}`}
+	>
+		<Icon name={IconName.Document} className="size-4 text-muted-foreground" />
+		Documents
+	</Link>
+);
 
 type CatalogNodePatch = Partial<Database> & Partial<Schema> & Partial<Table> & Partial<Column>;
 
@@ -105,6 +120,7 @@ export function DataWorkspaceView() {
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
 	const rawFocus = searchParams.get('focus');
+	const documentsView = searchParams.get('view') === 'documents';
 	const treeFocusId = rawFocus != null && rawFocus.trim() !== '' ? rawFocus.trim() : null;
 
 	const [databases, setDatabases] = useState<Database[]>([]);
@@ -279,7 +295,11 @@ export function DataWorkspaceView() {
 
 	// Breadcrumbs live in the top bar, so the workspace names the catalog node
 	// it has open rather than drawing a second trail of its own.
-	useBreadcrumbTrail(catalogTrail(treeFocusId, treeDatabases));
+	useBreadcrumbTrail(
+		documentsView
+			? [{ label: 'Documents', href: DOCUMENTS_VIEW }]
+			: catalogTrail(treeFocusId, treeDatabases),
+	);
 
 	// Merges a patch into the matching catalog node anywhere in the tree and
 	// bumps the epoch so the detail page rebuilds with the new values.
@@ -424,12 +444,19 @@ export function DataWorkspaceView() {
 	}
 
 	if (!workspaceDb) {
-		return (
-			<EmptyState
-				variant={EmptyStateVariant.Borderless}
-				icon={IconName.Database}
-				title="No Databases Found"
-			/>
+		return documentsView ? (
+			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+				<DocumentsDataView />
+			</main>
+		) : (
+			<div className="flex flex-1 flex-col">
+				<EmptyState
+					variant={EmptyStateVariant.Borderless}
+					icon={IconName.Database}
+					title="No Databases Found"
+				/>
+				<DocumentsLink selected={false} />
+			</div>
 		);
 	}
 
@@ -439,28 +466,35 @@ export function DataWorkspaceView() {
 			expandAriaLabel="Expand explorer"
 			collapseAriaLabel="Collapse explorer"
 			panel={
-				<DataTree
-					key="data-catalog-tree"
-					initialDatabases={treeDatabases}
-					selectedId={treeFocusId ?? undefined}
-					pathBase="/data"
-					onTreeDataUpdated={handleTreeDataUpdated}
-				/>
+				<div className="flex min-h-0 flex-1 flex-col">
+					<DataTree
+						key="data-catalog-tree"
+						initialDatabases={treeDatabases}
+						selectedId={documentsView ? undefined : (treeFocusId ?? undefined)}
+						pathBase="/data"
+						onTreeDataUpdated={handleTreeDataUpdated}
+					/>
+					<DocumentsLink selected={documentsView} />
+				</div>
 			}
 		>
 			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-				<SinglePageView
-					dataId={workspaceDataId}
-					treeFocusId={treeFocusId}
-					treeDataEpoch={treeDataEpoch}
-					getSinglePage={getSinglePage}
-					onPatchEdits={handleSave}
-					onDataTableRowClick={handleDataTableRowClick}
-					onCertificationChange={handleCertificationChange}
-					onDataTableCertificationChange={handleChildCertificationChange}
-					canCertifyDataTableRow={() => canEditFocusedCatalog}
-					hideEditToolbar={!canEditFocusedCatalog}
-				/>
+				{documentsView ? (
+					<DocumentsDataView />
+				) : (
+					<SinglePageView
+						dataId={workspaceDataId}
+						treeFocusId={treeFocusId}
+						treeDataEpoch={treeDataEpoch}
+						getSinglePage={getSinglePage}
+						onPatchEdits={handleSave}
+						onDataTableRowClick={handleDataTableRowClick}
+						onCertificationChange={handleCertificationChange}
+						onDataTableCertificationChange={handleChildCertificationChange}
+						canCertifyDataTableRow={() => canEditFocusedCatalog}
+						hideEditToolbar={!canEditFocusedCatalog}
+					/>
+				)}
 			</main>
 			<Toast
 				open={certError != null}

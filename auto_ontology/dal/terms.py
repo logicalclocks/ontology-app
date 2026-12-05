@@ -128,10 +128,14 @@ def _visible_terms(
     data_ids_by_zone: dict[str, set[str]] | None = None,
     *,
     term_id: str | None = None,
+    term_ids: list[str] | None = None,
     view: str | None = None,
+    certified: bool | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """``MATCH (t:Term) WHERE ...`` for the visible Term set, or its
-    ``view`` (:data:`VIEWS`), and its parameters.
+    ``view`` (:data:`VIEWS`), and its parameters. *certified* keeps the
+    Terms whose name and description are both certified, or with ``False``
+    the others; *term_ids* those of the ids.
 
     ``fetch_all_terms``, ``count_terms`` and ``term_is_in_scope`` all take
     their filter from here, so the total describes the list and the single-id
@@ -159,6 +163,15 @@ def _visible_terms(
         if view not in VIEWS:
             raise ValueError(f"unknown view {view!r}")
         conditions.append(in_glossary() if view == GLOSSARY else f"NOT {in_glossary()}")
+    if certified is not None:
+        both = (
+            "(coalesce(t.name_certified, false)"
+            " AND coalesce(t.description_certified, false))"
+        )
+        conditions.append(both if certified else f"NOT {both}")
+    if term_ids is not None:
+        conditions.append("t.id IN $term_ids")
+        parameters["term_ids"] = term_ids
     if search:
         # A literal, case-insensitive substring, as the escaped ILIKE was.
         conditions.append("toLower(t.name) CONTAINS toLower($search)")
@@ -572,13 +585,15 @@ def fetch_all_terms(
     skip: int = 0,
     limit: int | None = None,
     view: str | None = None,
+    certified: bool | None = None,
 ) -> list[dict[str, Any]]:
     """The Terms, or one ``view`` of them (:data:`VIEWS`), paged.
 
     *zone_ids* is a hard authorization boundary: a Term is returned only when
     **every** table representing it is reachable. ``None`` returns
     everything. *search* keeps the Terms whose name contains it, ignoring
-    case.
+    case. *certified* keeps the Terms whose name and description are both
+    certified, or with ``False`` the others.
 
     Each row carries its ``schema_names``, ``zones``, ``tags``, ``owner_id``
     and aggregate ``certification``, all under the same boundary; which are
@@ -587,7 +602,9 @@ def fetch_all_terms(
     ``count_terms`` for the total.
     """
     table_ids = _scope_table_ids(zone_ids, data_ids_by_zone)
-    match, parameters = _visible_terms(zone_ids, search, data_ids_by_zone, view=view)
+    match, parameters = _visible_terms(
+        zone_ids, search, data_ids_by_zone, view=view, certified=certified
+    )
     order, paging = cypher.page(["toLower(t.name)"], "t.id", skip=skip, limit=limit)
     terms = cypher.read(
         f"{match}RETURN {_TERM_FIELDS}\n{order}", **parameters, **paging
@@ -620,6 +637,57 @@ def glossary_ids(term_ids: Iterable[str]) -> set[str]:
     }
 
 
+def term_origins(term_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """``{term_id: {source, state}}`` for those of ``term_ids`` that
+    :func:`fetch_all_terms` would return: ``source`` is ``document`` for a
+    Term a document made and ``semantic`` for one compile made for a table;
+    ``state`` is a document's Term's review state (``extracted`` or
+    ``certified``) and ``None`` for a Term from data."""
+    match, parameters = _visible_terms(term_ids=sorted(set(term_ids)))
+    rows = cypher.read(
+        f"{match}RETURN t.id AS id, t.source AS source, t.state AS state",
+        **parameters,
+    )
+    document = graph_schema.DOCUMENT_SOURCE
+    return {
+        row["id"]: {
+            "source": row["source"],
+            "state": (row["state"] or "extracted")
+            if row["source"] == document
+            else None,
+        }
+        for row in rows
+    }
+
+
+def certify_terms(term_ids: Iterable[str], *, by: str | None) -> list[str]:
+    """Certify the name and description of each of ``term_ids`` as person
+    ``by``, as ``PATCH /api/terms/{id}`` with both flags does, in one
+    statement a batch; returns the ids found. A document's Term is decided
+    in its review instead (:func:`auto_ontology.dal.documents.decide_terms`).
+    """
+    values = _TERM.stored(
+        {
+            "name_certified": True,
+            "description_certified": True,
+            "modified": utcnow(),
+            "modified_by": by,
+            "generation_status": "generated",
+            "generation_note": None,
+        }
+    )
+    with graph_transaction():
+        rows = cypher.write_rows(
+            "UNWIND $rows AS term_id\n"
+            "MATCH (t:Term {id: term_id})\n"
+            + cypher.changing("t", "SET t += $values")
+            + "\nRETURN t.id AS id",
+            list(dict.fromkeys(term_ids)),
+            values=values,
+        )
+    return [row["id"] for row in rows]
+
+
 def _schema_names_by_term(term_ids: list[str]) -> dict[str, list[str]]:
     """``{term_id: [schema name, ...]}``, sorted and distinct, over the tables
     representing each Term. A Term with no table is absent."""
@@ -642,9 +710,12 @@ def count_terms(
     data_ids_by_zone: dict[str, set[str]] | None = None,
     *,
     view: str | None = None,
+    certified: bool | None = None,
 ) -> int:
     """The unpaged size of :func:`fetch_all_terms`, from the same filter."""
-    match, parameters = _visible_terms(zone_ids, search, data_ids_by_zone, view=view)
+    match, parameters = _visible_terms(
+        zone_ids, search, data_ids_by_zone, view=view, certified=certified
+    )
     rows = cypher.read(f"{match}RETURN count(DISTINCT t.id) AS total", **parameters)
     return int(rows[0]["total"]) if rows else 0
 

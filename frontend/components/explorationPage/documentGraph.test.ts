@@ -129,14 +129,21 @@ describe('the documents drawn into the Semantic layer', () => {
 });
 
 describe('the views offered', () => {
+	const noHierarchy = { nodes: [customer, salesOrder], links: documents.links.slice(1, 2) };
+
 	it('offers none without documents, and only those with something to show', () => {
-		expect(documentViews(null, [])).toEqual([]);
+		expect(documentViews(null, [], false)).toEqual([]);
 		const glossaryOnly = {
 			nodes: [corporate, customer],
 			links: [link('IS_A', corporate, customer)],
 		};
-		expect(documentViews(glossaryOnly, [])).toEqual([ExplorationLayer.Taxonomy]);
-		const noHierarchy = { nodes: [customer, salesOrder], links: documents.links.slice(1, 2) };
-		expect(documentViews(noHierarchy, [])).toEqual([]);
+		expect(documentViews(glossaryOnly, [], false)).toEqual([ExplorationLayer.Taxonomy]);
+		expect(documentViews(noHierarchy, [], false)).toEqual([]);
+	});
+
+	it('offers both to a member who may edit the catalog, documents or not', () => {
+		const both = [ExplorationLayer.Taxonomy, ExplorationLayer.Processes];
+		expect(documentViews(null, [], true)).toEqual(both);
+		expect(documentViews(noHierarchy, [], true)).toEqual(both);
 	});
 });

@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 
 import { documentsApi } from '@/api/documents';
 import { Button } from '@/common/Button';
@@ -19,12 +20,20 @@ import { DocumentKind, ReviewState } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TabsVariant } from '@/enums/tabs';
 import { useMe } from '@/hooks/useMe';
-import { ITEM_KIND_LABEL } from '@/lib/documents';
+import { DOCUMENTS_VIEW, ITEM_KIND_LABEL } from '@/lib/documents';
 import type { DocumentItem, DocumentSummary } from '@/types/documents';
 
 const KIND_LABEL: Record<DocumentKind, string> = {
 	[DocumentKind.Glossary]: 'Glossary',
 	[DocumentKind.Guide]: 'Guide',
+	[DocumentKind.Other]: 'Other',
+};
+
+/** `other` stands alone: choosing it clears the others, and choosing another clears it. */
+const withKind = (current: string[], kind: string, checked: boolean): string[] => {
+	if (!checked) return current.filter((other) => other !== kind);
+	if (kind === DocumentKind.Other) return [kind];
+	return [...current.filter((other) => other !== DocumentKind.Other), kind];
 };
 
 /** The kinds of statement the items view filters on, in the order it offers them. */
@@ -120,11 +129,7 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 							checked={kinds.includes(kind)}
 							disabled={busy}
 							onChange={(event) =>
-								setKinds((current) =>
-									event.target.checked
-										? [...current, kind]
-										: current.filter((other) => other !== kind),
-								)
+								setKinds((current) => withKind(current, kind, event.target.checked))
 							}
 							className={CHECKBOX_CLASS}
 						/>
@@ -443,7 +448,12 @@ export const DocumentsSettingsPage = () => {
 					<p className="mt-1 text-sm text-muted-foreground">
 						Documents are set in the system&apos;s <code>ontology.yaml</code> and read
 						by its documents job. What they state is used at once, with its citation,
-						until a person certifies or rejects it.
+						until a person certifies or rejects it. Files are added for indexing, and
+						what waits to be indexed is shown, in{' '}
+						<Link to={DOCUMENTS_VIEW} className="text-primary-strong underline">
+							Data &gt; Documents
+						</Link>
+						.
 					</p>
 				</div>
 				<TabList label="Documents views" variant={TabsVariant.Segmented}>
@@ -482,7 +492,7 @@ export const DocumentsSettingsPage = () => {
 					<EmptyState
 						variant={EmptyStateVariant.Inline}
 						title="No documents yet"
-						description="Add a documents entry to ontology.yaml and run the documents job."
+						description="Add files for indexing in Data > Documents."
 					/>
 				) : (
 					<ul aria-label="Documents" className="space-y-3">

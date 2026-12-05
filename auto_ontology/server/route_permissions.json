@@ -2,6 +2,9 @@
   "DELETE /api/acronyms/{}": [
     "acronym:delete"
   ],
+  "DELETE /api/commands/history": [
+    "catalog:edit"
+  ],
   "DELETE /api/conversations/{}": [
     "conversation:write"
   ],
@@ -10,6 +13,9 @@
   ],
   "DELETE /api/dashboard/tiles/{}": [
     "chat:use"
+  ],
+  "DELETE /api/documents/entries": [
+    "document:manage"
   ],
   "DELETE /api/rules/{}": [
     "tag:manage"
@@ -31,6 +37,9 @@
   ],
   "GET /api/columns/{}": [
     "catalog:read"
+  ],
+  "GET /api/commands/history": [
+    "catalog:edit"
   ],
   "GET /api/configurations/distinct-value-probing": [
     "semanticCompilation:read"
@@ -72,6 +81,9 @@
     "catalog:read"
   ],
   "GET /api/documents": [
+    "catalog:read"
+  ],
+  "GET /api/documents/entries": [
     "catalog:read"
   ],
   "GET /api/documents/graph": [
@@ -119,6 +131,9 @@
   "GET /api/graph/history": [
     "checkpoint:read"
   ],
+  "GET /api/graph/stores": [
+    "cypher:query"
+  ],
   "GET /api/health": [],
   "GET /api/me": [],
   "GET /api/metric-drafts/{}": [
@@ -126,6 +141,9 @@
   ],
   "GET /api/owners": [
     "catalog:read"
+  ],
+  "GET /api/project-files": [
+    "document:manage"
   ],
   "GET /api/rules": [
     "tag:manage"
@@ -205,6 +223,15 @@
   "POST /api/chat/completions": [
     "chat:use"
   ],
+  "POST /api/commands/apply": [
+    "catalog:edit"
+  ],
+  "POST /api/commands/cancel": [
+    "catalog:edit"
+  ],
+  "POST /api/commands/interpret": [
+    "catalog:edit"
+  ],
   "POST /api/conversations": [
     "conversation:write"
   ],
@@ -229,14 +256,32 @@
   "POST /api/dashboard/tiles/{}/refresh": [
     "chat:use"
   ],
+  "POST /api/documents/classify": [
+    "document:manage"
+  ],
+  "POST /api/documents/entries": [
+    "document:manage"
+  ],
+  "POST /api/documents/files/count": [
+    "document:manage"
+  ],
   "POST /api/documents/items/{}/{}/certify": [
     "catalog:edit"
   ],
   "POST /api/documents/items/{}/{}/reject": [
     "catalog:edit"
   ],
+  "POST /api/documents/patterns": [
+    "document:manage"
+  ],
+  "POST /api/documents/run": [
+    "document:manage"
+  ],
   "POST /api/documents/{}/scan": [
     "catalog:edit"
+  ],
+  "POST /api/graph/query": [
+    "cypher:query"
   ],
   "POST /api/graph/restore": [
     "checkpoint:restore"
@@ -267,6 +312,9 @@
   ],
   "POST /api/tags/{}/targets": [
     "catalog:read"
+  ],
+  "POST /api/terms/bulk": [
+    "catalog:edit"
   ],
   "POST /api/terms/{}/entities/merge": [
     "catalog:read"

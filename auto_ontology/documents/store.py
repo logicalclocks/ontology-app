@@ -250,6 +250,20 @@ def _time(value: Any) -> datetime | None:
     return None
 
 
+def same_modified(stored: Any, listed: Any) -> bool:
+    """Whether a documents row's ``modified_at`` is the modification time a
+    listing gives, as the online ``timestamp`` column keeps it: whole
+    seconds, the fraction cut (ClusterJ's ``packTimestamp2``), and a value
+    without a zone in UTC. ``False`` when either is missing."""
+    kept = _second(stored)
+    return kept is not None and kept == _second(listed)
+
+
+def _second(value: Any) -> datetime | None:
+    moment = _time(value)
+    return None if moment is None else moment.astimezone(UTC).replace(microsecond=0)
+
+
 def _row(cls: type, record: dict[str, Any]) -> Any:
     values: dict[str, Any] = {}
     for item in fields(cls):

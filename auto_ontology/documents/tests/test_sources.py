@@ -6,11 +6,14 @@ API lists and downloads them."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
+from auto_ontology.documents import sources
 from auto_ontology.documents.model import DocumentError
 from auto_ontology.documents.sources import (
     DOWNLOAD_CHUNK,
@@ -21,12 +24,13 @@ from auto_ontology.documents.sources import (
     entry_of,
     owned,
     relative,
+    selects,
     sha256,
     split_version,
 )
 from auto_ontology.documents.store import DocumentRow
 from auto_ontology.documents.tests.fakes import ApiError, Files, dataset_files
-from auto_ontology.hopsworks.config import DocumentsEntry
+from auto_ontology.hopsworks.config import DocumentsEntry, pattern_problem
 
 WHEN = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -123,6 +127,29 @@ def test_a_touched_file_with_the_same_bytes_is_unchanged_after_one_read() -> Non
     row = _row(info, b"one", modified_at=WHEN)
     decision = decide(info, row, files)
     assert (decision.action, decision.content_hash) == ("unchanged", sha256(b"one"))
+    assert files.reads == ["Resources/docs/a.pdf"]
+
+
+def test_a_row_kept_to_the_second_is_unchanged_for_a_listing_in_milliseconds() -> None:
+    """The online column keeps whole seconds, the dataset API lists
+    milliseconds, and a stored value without a zone is UTC."""
+    files = Files()
+    files.put(
+        "Resources/docs/a.pdf",
+        b"one",
+        datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC),
+    )
+    (info,) = files.list("Resources/docs")
+    for kept in (
+        datetime(2026, 12, 2, 14, 5, 30, tzinfo=UTC),
+        datetime(2026, 12, 2, 14, 5, 30),
+    ):
+        assert decide(info, _row(info, b"one", modified_at=kept), files).action == (
+            "unchanged"
+        )
+    assert files.reads == []
+    earlier = _row(info, b"one", modified_at=datetime(2026, 12, 2, 14, 5, 29))
+    assert decide(info, earlier, files).action == "unchanged"
     assert files.reads == ["Resources/docs/a.pdf"]
 
 
@@ -224,3 +251,92 @@ def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> N
         api.errors["Resources/docs/a.md"] = ApiError("a.md", status, code)
         with pytest.raises(ApiError):
             listed.list("Resources/docs/a.md")
+
+
+def test_an_entry_that_is_not_recursive_reaches_its_own_files_only(
+    monkeypatch,
+) -> None:
+    files = Files()
+    for name in ("a.md", "sub/b.md", "sub/deeper/c.pdf"):
+        files.put(f"Resources/docs/{name}", b"one", WHEN)
+    listed, _ = dataset_files(monkeypatch, files)
+    flat = DocumentsEntry("Resources/docs", ("guide",), recursive=False)
+    assert [i.path for i in listed.list("Resources/docs", recursive=False)] == [
+        "Resources/docs/a.md"
+    ]
+    assert [i.path for i in files.list("Resources/docs", recursive=False)] == [
+        "Resources/docs/a.md"
+    ]
+
+    every = listed.list("Resources/docs")
+    assert set(covered([(flat, every)])) == {"Resources/docs/a.md"}
+    assert entry_of("Resources/docs/sub/b.md", [flat]) is None
+    assert entry_of("Resources/docs/a.md", [flat]) == flat
+    assert not owned("Resources/docs/sub/b.md", [flat])
+    assert owned("Resources/docs/a.md", [flat])
+
+
+def test_a_listing_with_a_limit_says_it_was_cut(monkeypatch) -> None:
+    files = Files()
+    for n in range(5):
+        files.put(f"Resources/docs/{n}.md", b"one", WHEN)
+    files.put("Resources/docs/sub/x.md", b"one", WHEN)
+    listed, _ = dataset_files(monkeypatch, files)
+    assert len(listed.list("Resources/docs", limit=3)) == 4
+    assert len(listed.list("Resources/docs", limit=10)) == 6
+    (page, count) = listed.children("Resources/docs")
+    assert count == 6
+    assert [(i.path, i.directory) for i in page if i.directory] == [
+        ("Resources/docs/sub", True)
+    ]
+
+
+def test_a_listing_with_a_limit_asks_for_no_page_past_it(monkeypatch) -> None:
+    files = Files()
+    for n in range(10):
+        files.put(f"Resources/wwi_archive/{n}.md", b"one", WHEN)
+        files.put(f"Resources/wwi_archive/sub/{n}.md", b"one", WHEN)
+    listed, api = dataset_files(monkeypatch, files)
+    monkeypatch.setattr(sources, "_PAGE", 2)
+
+    cut = listed.list("Resources/wwi_archive", limit=2)
+    assert len(cut) == 3
+    assert api.pages == [("Resources/wwi_archive", 0), ("Resources/wwi_archive", 2)]
+
+    api.pages.clear()
+    assert len(listed.list("Resources/wwi_archive")) == 20
+    assert len(api.pages) == 11
+
+
+#: The glob test vectors hopsworks-ee's factory file count is checked
+#: against (its ``factory/glob-vectors.json``), so both count alike.
+GLOB_VECTORS = Path(__file__).parent / "fixtures" / "glob" / "glob-vectors.json"
+
+
+@pytest.mark.parametrize(
+    "vector",
+    json.loads(GLOB_VECTORS.read_text(encoding="utf-8"))["vectors"],
+    ids=lambda vector: f"{vector['pattern']}~{vector['name']}",
+)
+def test_an_entrys_patterns_match_as_the_factory_counts(vector: dict) -> None:
+    root = "Resources/wwi_documents"
+    path = f"{root}/{vector['name']}"
+    included = DocumentsEntry(root, ("guide",), include=(vector["pattern"],))
+    excluded = DocumentsEntry(root, ("guide",), exclude=(vector["pattern"],))
+    assert selects(included, path) is vector["matches"]
+    assert selects(excluded, path) is not vector["matches"]
+
+
+@pytest.mark.parametrize(
+    "vector",
+    json.loads(GLOB_VECTORS.read_text(encoding="utf-8"))["problems"],
+    ids=lambda vector: ascii(vector["pattern"]),
+)
+def test_a_pattern_is_refused_as_every_client_refuses_it(vector: dict) -> None:
+    """hopsworks-ee, the factory form and the CLI refuse the same patterns,
+    whitespace being what str.isspace counts."""
+    problem = pattern_problem(vector["pattern"])
+    if vector["problem"] is None:
+        assert problem is None
+    else:
+        assert problem is not None and vector["problem"] in problem

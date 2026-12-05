@@ -7,12 +7,17 @@ check and route permissions, against the session's store."""
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.dal import commands
 from auto_ontology.dal import documents as graph
+from auto_ontology.dal import schema as s
+from auto_ontology.dal.session import store
+from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.items import (
     Citation,
     Extraction,
@@ -34,9 +39,13 @@ PATH = "Resources/docs/guide.md"
 
 
 @pytest.fixture(autouse=True)
-def require_store() -> None:
+def require_store() -> Iterator[None]:
+    """The requests a test makes are RonDB rows, which outlive its graph:
+    they go after it, so no later documents job reads them."""
     if not os.environ.get("MYSQL_USER"):
         pytest.skip("MYSQL_* not set")
+    yield
+    store().query_write(s.document_requests.delete())
 
 
 @pytest.fixture
@@ -131,6 +140,28 @@ def test_an_editor_certifies_and_rejects_and_a_reader_may_not(client, stated) ->
     assert missing.status_code == 404
     unknown = client.post("/api/documents/items/Table/x/reject", headers=_signed(OWNER))
     assert unknown.status_code == 422
+
+
+def test_a_rejected_is_a_that_would_close_a_cycle_is_not_certified(
+    client, stated
+) -> None:
+    (relation,) = graph.list_items(kinds=["IS_A"])
+    path = f"/api/documents/items/IS_A/{relation['id']}"
+    assert client.post(f"{path}/reject", headers=_signed(EDITOR)).status_code == 200
+    terms = {item["name"]: item["id"] for item in graph.list_items(kinds=["Term"])}
+    commands.add_link(
+        commands.IS_A,
+        (commands.TERM, terms["Order line"]),
+        (commands.TERM, terms["Backorder"]),
+        by=EDITOR,
+    )
+
+    refused = client.post(f"{path}/certify", headers=_signed(EDITOR))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "It would close a cycle of IS_A."
+    (kept,) = [i for i in graph.list_items(kinds=["IS_A"]) if i["id"] == relation["id"]]
+    assert kept["state"] == "rejected"
 
 
 @pytest.fixture
@@ -308,3 +339,140 @@ def test_an_editor_changes_a_documents_kinds_and_a_reader_may_not(
 
     back = client.put(path, json={"kinds": None}, headers=_signed(OWNER)).json()
     assert (back["data"]["kinds"], back["data"]["kinds_set_by"]) == (["guide"], None)
+
+
+def test_each_document_says_where_it_is_on_its_way_into_the_ontology(
+    client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import copy
+
+    from auto_ontology.documents.extract import EXTRACTION_VERSION
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.documents.tests.world import NOTICE, ROOT
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+    from auto_ontology.jobs.documents import extract_and_write
+
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [
+        {"path": ROOT, "kinds": ["guide"], "exclude": ["notices/*"]}
+    ]
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+
+    found = _by_name(client)
+    assert {d["state"] for n, d in found.items() if n != "wwi_returns_notice.pdf"} == {
+        "pending"
+    }
+    assert found["wwi_returns_notice.pdf"]["state"] == "removing"
+    assert found["wwi_handbook.md"]["extracted_at"] is None
+
+    extract_and_write(world.last, oracle_model())
+    handbook = _by_name(client)["wwi_handbook.md"]
+    assert handbook["state"] == "indexed"
+    assert handbook["extraction_version"] == EXTRACTION_VERSION
+    assert handbook["extracted_at"] is not None
+
+    guide = document_id(f"{ROOT}/wwi_order_guide.docx")
+    other = client.put(
+        f"/api/documents/{guide}/kinds",
+        json={"kinds": ["other"]},
+        headers=_signed(EDITOR),
+    )
+    assert other.status_code == 200, other.text
+    assert other.json()["data"]["kinds"] == ["other"]
+    mixed = client.put(
+        f"/api/documents/{guide}/kinds",
+        json={"kinds": ["other", "guide"]},
+        headers=_signed(EDITOR),
+    )
+    assert mixed.status_code == 422
+    assert "other stands alone" in mixed.json()["detail"]
+
+    monkeypatch.setattr(documents, "_store", lambda: None)
+    assert {d["state"] for d in _by_name(client).values()} == {None}
+    assert NOTICE.endswith("wwi_returns_notice.pdf")
+
+
+class _Open(Guard):
+    """The guard before it looked below an entry or at an entry's
+    subdirectories: what a system upgraded from then may have read."""
+
+    def entry(self, path: str, recursive: bool = True) -> str:
+        return path
+
+    def refusal(self, path: str) -> str | None:
+        return None
+
+
+def _graph_only(path: str, term: str) -> None:
+    cited = Citation("p1", f"{term} is a word of the wwi order desk.")
+    info = DocumentInfo(
+        document_id(path), path, path.rsplit("/", 1)[-1], ("glossary",), "h"
+    )
+    extraction = Extraction(terms=[TermItem(term, "A wwi word.", (), cited)])
+    graph.write_document(build(info, extraction, graph.snapshot()), 1)
+
+
+def test_a_document_the_guard_refuses_now_is_listed_nowhere_even_in_no_entry(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read before the guard looked below an entry: a wwi guide with a % in
+    its name, the owner's desk notes under an entry of the owner's whole
+    home, which holds the system's directory, and another member's notes,
+    whose older notes only the graph holds. None is listed or answered,
+    with their entries in ontology.yaml or after those are removed, when
+    the owner's desk notes are in no entry and are listed as leaving, as a
+    wwi guide only the graph holds is."""
+    import copy
+
+    from auto_ontology.documents.tests.world import ROOT, World
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    hidden = f"{ROOT}/50%-wwi_order_guide.md"
+    desk = "Users/meb10000/desk/wwi_desk_notes.md"
+    notes = "Users/colleague/private/wwi_notes.md"
+    older = "Users/colleague/private/wwi_notes_2025.md"
+    gone = f"{ROOT}/wwi_order_guide_2025.md"
+    entries = [
+        {"path": ROOT, "kinds": ["guide"]},
+        {"path": "Users/meb10000", "kinds": ["guide"]},
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+    ]
+    world = World()
+    for path in (hidden, desk, notes):
+        world.files.put(path, b"# Desk\nThe wwi order desk opens at eight.\n")
+    assert world.run(entries, guard=_Open(None, None)).read == 8
+    _graph_only(older, "Backorder")
+    _graph_only(gone, "Order line")
+    store = world.store()
+    fixtures = set(store.documents()) - {document_id(p) for p in (hidden, desk, notes)}
+    assert len(fixtures) == 5
+    monkeypatch.setattr(documents, "_store", lambda: store)
+    monkeypatch.setattr(
+        documents, "_guard", lambda: Guard("Users/meb10000/sales-ontology", "meb10000")
+    )
+    configured = copy.deepcopy(DOCUMENT)
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+
+    def listed() -> dict[str, str]:
+        found = client.get("/api/documents", headers=_signed(OWNER))
+        assert found.status_code == 200, found.text
+        return {d["id"]: d["state"] for d in found.json()["data"]}
+
+    configured["documents"] = entries
+    assert listed() == {
+        **dict.fromkeys(fixtures, "pending"),
+        document_id(gone): "removing",
+    }
+    for path in (hidden, desk, notes, older):
+        kinds = client.put(
+            f"/api/documents/{document_id(path)}/kinds",
+            json={"kinds": ["guide"]},
+            headers=_signed(OWNER),
+        )
+        assert kinds.status_code == 404, path
+
+    configured["documents"] = entries[:1]
+    leaving = {document_id(gone): "removing", document_id(desk): "removing"}
+    assert listed() == {**dict.fromkeys(fixtures, "pending"), **leaving}

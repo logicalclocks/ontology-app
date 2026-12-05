@@ -610,6 +610,11 @@ class TermListItem(Term):
     #: In the organisation's glossary: a document made or defines it, or a
     #: person edited or certified it; otherwise it only stands for a table.
     glossary: bool | None = None
+    #: ``document`` for a Term a document made, ``semantic`` for one compile
+    #: made for a table.
+    source: str | None = None
+    #: A document's Term's review state: ``extracted`` or ``certified``.
+    state: str | None = None
 
 
 class TermCountEntry(ApiModel):
@@ -1034,6 +1039,8 @@ class DocumentProcessStep(ApiModel):
     item: DocumentItem
     roles: list[DocumentProcessActor] = Field(default_factory=list)
     systems: list[DocumentProcessActor] = Field(default_factory=list)
+    #: The steps a ``NEXT`` leads to, none rejected.
+    next: list[str] = Field(default_factory=list)
 
 
 class DocumentProcess(ApiModel):
@@ -1062,6 +1069,10 @@ class DocumentSummary(ApiModel):
     null when the documents feature group cannot be read or the job has
     not read the document. ``scan_requested`` says a scan was asked for
     that the next run does. ``items`` counts its statements by state.
+    ``state`` is ``indexed``, ``pending`` (its statements wait for a run
+    to extract them), ``failed`` or ``removing`` (the next run takes it
+    out), null when the feature group cannot be read; ``extracted_at`` and
+    ``extraction_version`` say when and how its statements were extracted.
     """
 
     id: str
@@ -1083,6 +1094,9 @@ class DocumentSummary(ApiModel):
     scan_requested_by: str | None = None
     scan_requested_at: datetime | None = None
     items: dict[str, int] = Field(default_factory=dict)
+    state: str | None = None
+    extracted_at: datetime | None = None
+    extraction_version: int | None = None
 
 
 class EntityColumn(ApiModel):

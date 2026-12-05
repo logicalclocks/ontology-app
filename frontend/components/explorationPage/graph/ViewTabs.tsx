@@ -15,12 +15,15 @@ const VIEWS: { view: ExplorationLayer; label: string; icon: IconName }[] = [
 
 type ViewTabsProps = {
 	layer: ExplorationLayer;
-	/** The document views there is something to show in; the two layers are always offered. */
+	/** The document views offered (`documentViews`); the two layers always are. */
 	offered: ExplorationLayer[];
 	onChange: (view: ExplorationLayer) => void;
 };
 
-/** The Exploration page's views when the system has documents; `ViewToggle` otherwise. */
+/**
+ * The Exploration page's views when the system has documents or a document
+ * view is offered; `ViewToggle` otherwise.
+ */
 export const ViewTabs = ({ layer, offered, onChange }: ViewTabsProps) => (
 	<TabList label="Exploration views" variant={TabsVariant.Segmented}>
 		{VIEWS.filter(

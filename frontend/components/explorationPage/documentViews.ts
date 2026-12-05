@@ -7,14 +7,18 @@ import type { ExplorationGraph, ExplorationNode } from '@/types/exploration';
 import type { NodeType } from './graph/nodeTypeColors';
 
 /**
- * The views of what documents state that have something to show: none
- * without documents, the Taxonomy view when they state an `IS_A` or
- * `PART_OF`, the Processes view when they state a process.
+ * The views of what documents state that are offered. Both when `editable`,
+ * documents or not, so that a view with nothing in it yet still has its
+ * Commands panel. Otherwise those with something to show: none without
+ * documents, the Taxonomy view when they state an `IS_A` or `PART_OF`, the
+ * Processes view when they state a process.
  */
 export const documentViews = (
 	graph: DocumentGraph | null,
 	processes: DocumentProcess[],
+	editable: boolean,
 ): ExplorationLayer[] => {
+	if (editable) return [ExplorationLayer.Taxonomy, ExplorationLayer.Processes];
 	if (graph == null) return [];
 	const views: ExplorationLayer[] = [];
 	if (graph.links.some((link) => link.kind === 'IS_A' || link.kind === 'PART_OF')) {

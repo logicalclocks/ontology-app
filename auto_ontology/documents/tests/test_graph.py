@@ -366,6 +366,52 @@ def test_a_cycle_in_is_a_or_part_of_is_refused_at_write(shop: Shop) -> None:
     }
 
 
+def test_a_rejected_part_of_is_not_certified_again_while_it_closes_a_cycle(
+    shop: Shop,
+) -> None:
+    shop.write(
+        Extraction(
+            terms=[
+                TermItem(n, f"What {n} is.", (), cite(f"What {n} is."))
+                for n in ("Order line", "Shipment")
+            ],
+            relations=[
+                RelationItem(
+                    "PART_OF",
+                    "Order line",
+                    "Shipment",
+                    cite("An order line is part of a shipment."),
+                )
+            ],
+        )
+    )
+    first = items()[("PART_OF", "Order line PART_OF Shipment")]["id"]
+    graph.reject("PART_OF", first, by="anna")
+    counts = shop.write(
+        Extraction(
+            relations=[
+                RelationItem(
+                    "PART_OF",
+                    "Shipment",
+                    "Order line",
+                    cite("A shipment is part of an order line."),
+                )
+            ]
+        ),
+        path="Resources/docs/other.md",
+    )
+    assert counts.cycles == 0
+    reverse = items()[("PART_OF", "Shipment PART_OF Order line")]["id"]
+
+    with pytest.raises(graph.ClosesCycle, match="cycle of PART_OF"):
+        graph.certify("PART_OF", first, by="anna")
+
+    assert items()[("PART_OF", "Order line PART_OF Shipment")]["state"] == REJECTED
+    graph.reject("PART_OF", reverse, by="anna")
+    certified = graph.certify("PART_OF", first, by="anna")
+    assert certified is not None and certified["state"] == CERTIFIED
+
+
 def test_a_relation_cites_a_term_a_document_defines_and_makes_none(shop: Shop) -> None:
     """A second document relates a Term the first defines and cites it
     without defining it. A name no document defines is no end, and a Term

@@ -49,9 +49,11 @@ import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { SinglePageView, type SinglePageFormat } from '@/common/SinglePageView';
 import { Toast } from '@/common/Toast';
+import { Toggle } from '@/common/Toggle';
 import { OwnerLabel } from '@/common/OwnerLabel';
 import type { Owner } from '@/types/owners';
 import type { ColumnAttribute, Term, TermCount, TermDetail } from '@/types/terms';
+import { CompactTermList } from './CompactTermList';
 import { TermDocumentsSection } from './TermDocumentsSection';
 import { TermEntitiesSection } from './TermEntitiesSection';
 import { TermMetricsSection } from './TermMetricsSection';
@@ -264,15 +266,15 @@ export const TermsView = () => {
 	const [hasLoadedTerms, setHasLoadedTerms] = useState(false);
 	const [searchQuery, setSearchQuery] = useState('');
 	const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 1000);
-	// Read inside `fetchTermsPage` to tell a response for a query that has
-	// since been superseded apart from one that still describes what's on
-	// screen — `useInfiniteList` already discards a stale `items`/`total`
-	// response by its own request id, but the badge counts below are a side
-	// effect of that same callback and need the same guard applied by hand.
-	const debouncedSearchQueryRef = useRef(debouncedSearchQuery);
+	const [compact, setCompact] = useState(false);
+	const [notCertified, setNotCertified] = useState(false);
+	// The search, view and filter of the list on screen, which a response in
+	// `fetchTermsPage` compares with its own.
+	const listKey = JSON.stringify([debouncedSearchQuery, view, notCertified]);
+	const listKeyRef = useRef(listKey);
 	useEffect(() => {
-		debouncedSearchQueryRef.current = debouncedSearchQuery;
-	}, [debouncedSearchQuery]);
+		listKeyRef.current = listKey;
+	}, [listKey]);
 	/**
 	 * The focused term as the single-term endpoint returned it. A term opened by
 	 * link isn't necessarily on the pages the list has loaded, so the detail
@@ -322,20 +324,22 @@ export const TermsView = () => {
 	const fetchTermsPage = useCallback(
 		async (skip: number, limit: number) => {
 			const query = debouncedSearchQuery;
+			const key = listKey;
 			const res = await termsApi.list({
 				...(query ? { query } : {}),
 				view,
+				...(notCertified ? { certified: false } : {}),
 				skip,
 				limit,
 			});
 			if (res.error) return { error: res.message ?? 'Failed to load terms' };
 
-			// A newer search may have started while this request was in flight.
-			// `useInfiniteList` already drops a late `items`/`total` response by
-			// request id; the badge counts have no such guard of their own, so a
-			// stale response merged in here would show counts for a search that
-			// is no longer on screen.
-			if (debouncedSearchQueryRef.current === query) {
+			// A newer search, view or filter may have started while this request
+			// was in flight. `useInfiniteList` already drops a late `items`/`total`
+			// response by request id; the totals and badge counts have no such
+			// guard of their own, so a stale response merged in here would show
+			// counts for a list that is no longer on screen.
+			if (listKeyRef.current === key) {
 				if (res.view_totals) setViewTotals(res.view_totals);
 				setBadgeCounts((held) => {
 					const base = skip === 0 ? EMPTY_BADGE_COUNTS : held;
@@ -352,7 +356,7 @@ export const TermsView = () => {
 			setHasLoadedTerms(true);
 			return { items: res.terms ?? [], total: res.total ?? 0 };
 		},
-		[debouncedSearchQuery, view],
+		[debouncedSearchQuery, view, notCertified, listKey],
 	);
 
 	const {
@@ -1039,13 +1043,27 @@ export const TermsView = () => {
 				</div>
 
 				{hasLoadedTerms && (
-					<SearchInput
-						value={searchQuery}
-						onChange={setSearchQuery}
-						placeholder="Search Terms…"
-						aria-label="Search terms"
-						className="mb-6 w-full"
-					/>
+					<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+						<SearchInput
+							value={searchQuery}
+							onChange={setSearchQuery}
+							placeholder="Search Terms…"
+							aria-label="Search terms"
+							className="min-w-64 flex-1"
+						/>
+						<div className="flex items-center gap-2 text-sm text-foreground">
+							<Toggle
+								checked={notCertified}
+								onChange={setNotCertified}
+								aria-label="Not certified"
+							/>
+							Not certified
+						</div>
+						<div className="flex items-center gap-2 text-sm text-foreground">
+							<Toggle checked={compact} onChange={setCompact} aria-label="Compact" />
+							Compact
+						</div>
+					</div>
 				)}
 
 				{loading && <TermsLoadingSkeleton />}
@@ -1080,17 +1098,19 @@ export const TermsView = () => {
 						title={
 							debouncedSearchQuery
 								? 'No Terms Match Your Search'
-								: view === View.Glossary
-									? 'No Glossary Yet'
-									: 'No Terms Created Yet'
+								: notCertified
+									? 'Every Term Is Certified'
+									: view === View.Glossary
+										? 'No Glossary Yet'
+										: 'No Terms Created Yet'
 						}
 						description={
-							!debouncedSearchQuery && view === View.Glossary
+							!debouncedSearchQuery && !notCertified && view === View.Glossary
 								? 'No document defines a Term of its own and nobody has edited or certified one. The Terms that stand for tables are under Terms from data.'
 								: undefined
 						}
 						action={
-							!debouncedSearchQuery && view === View.Glossary
+							!debouncedSearchQuery && !notCertified && view === View.Glossary
 								? {
 										label: 'Terms from data',
 										onClick: () => navigate('/terms?view=data'),
@@ -1100,7 +1120,17 @@ export const TermsView = () => {
 					/>
 				)}
 
-				{!loading && terms.length > 0 && (
+				{!loading && terms.length > 0 && compact && (
+					<CompactTermList
+						key={`${view}|${debouncedSearchQuery}|${notCertified}`}
+						terms={terms}
+						canEdit={canEditCatalog}
+						onOpen={handleCardClick}
+						onChanged={reloadTerms}
+					/>
+				)}
+
+				{!loading && terms.length > 0 && !compact && (
 					<ul className="flex flex-col gap-4">
 						{terms.map((term) => (
 							<TermCard

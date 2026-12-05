@@ -153,8 +153,14 @@ def semantic_root(config: OntologyConfig) -> tuple[Path, str]:
     """The root of the system's semantic project: where a process writes it,
     through the HopsFS mount or under ``ONTOLOGY_STORE_ROOT``, and its path
     in the project, ``Resources/ontology/<slug>/semantic``, which every
-    member can read, as a compile started by any member's query must."""
-    relative = f"{_PROJECT_DATASET}/ontology/{config.name}/{SEMANTIC}"
+    member can read, as a compile started by any member's query must; the
+    adopted project's own root when ``ontology.yaml`` names one."""
+    project = config.semantic_project
+    relative = (
+        project.root
+        if project is not None and project.root is not None
+        else f"{_PROJECT_DATASET}/ontology/{config.name}/{SEMANTIC}"
+    )
     local = _local_root()
     if local is not None:
         return local / SEMANTIC, relative

@@ -1,0 +1,457 @@
+{
+ "comment": "vectors: matches is Python's fnmatch.fnmatchcase(name, pattern), the same on 3.12 and 3.14: the glob dialect of the ontology documents job. problems: what the app's pattern_problem answers for the pattern as written, as hopsworks-ee's Glob.problem, the factory form and the CLI do: a part of the message, or null for a pattern an entry takes; a space is what Python's str.isspace counts",
+ "vectors": [
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "orders/wwi_order_guide.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.PDF",
+   "matches": false
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.pdf.bak",
+   "matches": false
+  },
+  {
+   "pattern": "*draft*",
+   "name": "orders/wwi_order_guide_draft.docx",
+   "matches": true
+  },
+  {
+   "pattern": "*draft*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "drafts/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "drafts/old/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "orders/drafts/notice.pdf",
+   "matches": false
+  },
+  {
+   "pattern": "*/drafts/*",
+   "name": "orders/drafts/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*/*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "*/*",
+   "name": "orders/wwi_order_guide.docx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_?odes.xlsx",
+   "name": "wwi_codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_?odes.xlsx",
+   "name": "wwi_xcodes.xlsx",
+   "matches": false
+  },
+  {
+   "pattern": "?",
+   "name": "/",
+   "matches": true
+  },
+  {
+   "pattern": "a?c",
+   "name": "a/c",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_glossary.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "wwi_[!cg]*",
+   "name": "wwi_handbook.md",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[!cg]*",
+   "name": "wwi_codes.xlsx",
+   "matches": false
+  },
+  {
+   "pattern": "[a-c]*",
+   "name": "codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c]*",
+   "name": "drafts",
+   "matches": false
+  },
+  {
+   "pattern": "[z-a]*",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "[xz-a]",
+   "name": "x",
+   "matches": true
+  },
+  {
+   "pattern": "[xz-a]",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "[!z-a]",
+   "name": "q",
+   "matches": true
+  },
+  {
+   "pattern": "[a-]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-]",
+   "name": "a",
+   "matches": true
+  },
+  {
+   "pattern": "[-a]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "e",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "d",
+   "matches": false
+  },
+  {
+   "pattern": "[]]",
+   "name": "]",
+   "matches": true
+  },
+  {
+   "pattern": "[!]]",
+   "name": "a",
+   "matches": true
+  },
+  {
+   "pattern": "[!]]",
+   "name": "]",
+   "matches": false
+  },
+  {
+   "pattern": "[!]",
+   "name": "[!]",
+   "matches": true
+  },
+  {
+   "pattern": "[",
+   "name": "[",
+   "matches": true
+  },
+  {
+   "pattern": "[abc",
+   "name": "[abc",
+   "matches": true
+  },
+  {
+   "pattern": "[abc",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "**.md",
+   "name": "notes/wwi_handbook.md",
+   "matches": true
+  },
+  {
+   "pattern": "*",
+   "name": "",
+   "matches": true
+  },
+  {
+   "pattern": "",
+   "name": "",
+   "matches": true
+  },
+  {
+   "pattern": "",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "a*b*c",
+   "name": "aXbYc",
+   "matches": true
+  },
+  {
+   "pattern": "a*b*c",
+   "name": "aXbY",
+   "matches": false
+  },
+  {
+   "pattern": "*a*a*a*",
+   "name": "aaa",
+   "matches": true
+  },
+  {
+   "pattern": "*a*a*a*",
+   "name": "aa",
+   "matches": false
+  },
+  {
+   "pattern": "\\*",
+   "name": "\\x",
+   "matches": true
+  },
+  {
+   "pattern": "\\*",
+   "name": "*",
+   "matches": false
+  },
+  {
+   "pattern": "[\\]",
+   "name": "\\",
+   "matches": true
+  },
+  {
+   "pattern": "[&]",
+   "name": "&",
+   "matches": true
+  },
+  {
+   "pattern": "[|~]",
+   "name": "~",
+   "matches": true
+  },
+  {
+   "pattern": "Wwi*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "*.MD",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "notices/*.pdf",
+   "name": "notices/2026/returns.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*returns*",
+   "name": "wwi_returns_notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "é*",
+   "name": "école.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "?.txt",
+   "name": "📦.txt",
+   "matches": true
+  },
+  {
+   "pattern": "??.txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "[📦].txt",
+   "name": "📦.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[!📦].txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "[!📦].txt",
+   "name": "a.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[😀-🙏].txt",
+   "name": "🙂.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[😀-🙏].txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "wwi_?_codes.xlsx",
+   "name": "wwi_📦_codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi order*.md",
+   "name": "wwi order guide.md",
+   "matches": true
+  },
+  {
+   "pattern": "wwi order*.md",
+   "name": "wwi_order_guide.md",
+   "matches": false
+  },
+  {
+   "pattern": "wwi\u00a0orders/*.md",
+   "name": "wwi\u00a0orders/desk.md",
+   "matches": true
+  },
+  {
+   "pattern": "wwi\u00a0orders/*.md",
+   "name": "wwi orders/desk.md",
+   "matches": false
+  }
+ ],
+ "problems": [
+  {
+   "pattern": " *.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md ",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "\t*.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md\t",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "\u00a0*.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md\u00a0",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "\u3000*.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md\u2007",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "\u202f*.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "\u0085*.md",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md\u001c",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "*.md\n",
+   "problem": "A pattern starts or ends with a space."
+  },
+  {
+   "pattern": "",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": " ",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": "\t",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": "\u00a0",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": " \u00a0\t",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": "\u3000",
+   "problem": "A pattern is empty."
+  },
+  {
+   "pattern": "wwi order guide*.md",
+   "problem": null
+  },
+  {
+   "pattern": "wwi\u00a0orders/*.md",
+   "problem": null
+  },
+  {
+   "pattern": "\ufeff*.md",
+   "problem": null
+  },
+  {
+   "pattern": "\u200b*.md",
+   "problem": null
+  },
+  {
+   "pattern": "*.md",
+   "problem": null
+  },
+  {
+   "pattern": "wwi\torders/*.md",
+   "problem": "holds a control character."
+  },
+  {
+   "pattern": "notes\u0085*",
+   "problem": "holds a control character."
+  }
+ ]
+}

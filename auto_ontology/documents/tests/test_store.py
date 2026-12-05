@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pandas as pd
 import pytest
 
 from auto_ontology.documents.model import document_id, passage_id
@@ -16,6 +17,7 @@ from auto_ontology.documents.store import (
     DocumentStore,
     IngestionError,
     PassageRow,
+    same_modified,
 )
 from auto_ontology.documents.tests.fakes import (
     Feature,
@@ -226,6 +228,32 @@ def test_documents_rows_and_the_ledger_read_back_as_written() -> None:
     assert store.pages() == sorted(records, key=lambda r: (r.document_id, r.page))
     with pytest.raises(ValueError, match="not a document id"):
         store.pages("x' OR '1'='1")
+
+
+def test_a_modification_time_kept_to_the_second_is_the_one_listed_in_milliseconds() -> (
+    None
+):
+    listed = datetime(2026, 12, 2, 14, 5, 30, 657000, tzinfo=UTC)
+    store = _store()
+    store.write_documents([_row(DOC, modified_at=listed)])
+    kept = store.documents()[DOC].modified_at
+    assert kept == datetime(2026, 12, 2, 14, 5, 30, tzinfo=UTC)
+    assert same_modified(kept, listed)
+    for stored in (
+        datetime(2026, 12, 2, 14, 5, 30),
+        pd.Timestamp("2026-12-02 14:05:30"),
+        pd.Timestamp("2026-12-02 15:05:30", tz="Europe/Stockholm"),
+        "2026-12-02 14:05:30",
+    ):
+        assert same_modified(stored, listed), stored
+    for stored in (
+        datetime(2026, 12, 2, 14, 5, 31, tzinfo=UTC),
+        datetime(2026, 12, 2, 14, 5, 29),
+        datetime(2026, 12, 2, 15, 5, 30, tzinfo=UTC),
+        None,
+    ):
+        assert not same_modified(stored, listed), stored
+    assert not same_modified(kept, None)
 
 
 def test_deleting_a_document_takes_its_passages_ledger_and_row() -> None:

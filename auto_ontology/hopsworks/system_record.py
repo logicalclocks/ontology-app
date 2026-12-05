@@ -37,6 +37,7 @@ when the job downloaded its configuration, records nothing and says so once.
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import logging
 import os
@@ -64,13 +65,19 @@ _ATTEMPTS = 5
 class SystemRecord:
     """The ``sources`` block of ``system.yaml`` in ``directory``. ``read``
     gives the document its reads see, by default the file through the
-    mount, read anew each time."""
+    mount, read anew each time; ``text`` the file's text a change starts
+    from, by default through the mount, which a long-lived pod must not
+    read a replaced file through (:mod:`~auto_ontology.hopsworks.current_files`)."""
 
     def __init__(
-        self, directory: Path, read: Callable[[], dict[str, Any]] | None = None
+        self,
+        directory: Path,
+        read: Callable[[], dict[str, Any]] | None = None,
+        text: Callable[[Path], str | None] | None = None,
     ) -> None:
         self._path = directory / FILE
         self._read = read
+        self._text = text or _text
         self._warned = False
 
     def created_mounts(self) -> dict[tuple[str, int], int | None]:
@@ -137,7 +144,26 @@ class SystemRecord:
                 if (name, version) not in known:
                     writes.append({"feature_group": name, "version": version})
 
-        _update(self._path, change)
+        update_file(self._path, change, read=self._text)
+
+    def record_pipeline(self, name: str, job: dict[str, Any]) -> None:
+        """Record ``job`` as the pipeline ``name`` under ``features``
+        ``pipelines``, in place of one of that name."""
+        if not self._exists():
+            return
+
+        def change(doc: dict[str, Any]) -> None:
+            features = doc.get("features")
+            if not isinstance(features, dict):
+                features = doc["features"] = {}
+            pipelines = [
+                pipeline
+                for pipeline in features.get("pipelines") or ()
+                if not (isinstance(pipeline, dict) and pipeline.get("name") == name)
+            ]
+            features["pipelines"] = [*pipelines, {"name": name, "job": job}]
+
+        update_file(self._path, change, read=self._text)
 
     def semantic_project(self) -> dict[str, Any] | None:
         """The recorded semantic project: ``id``, ``name``, ``root`` and
@@ -163,7 +189,7 @@ class SystemRecord:
                 or (bool(before.get("created")) and before.get("id") == project_id),
             }
 
-        _update(self._path, change)
+        update_file(self._path, change, read=self._text)
 
     def _document(self) -> dict[str, Any]:
         if self._read is not None:
@@ -210,7 +236,7 @@ class SystemRecord:
                     return
             entries.append(entry)
 
-        _update(self._path, change)
+        update_file(self._path, change, read=self._text)
 
 
 def _text(path: Path) -> str | None:
@@ -234,14 +260,32 @@ def _sha256(text: str | None) -> str | None:
     return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _update(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
+class KeptChanging(RuntimeError):
+    """The file kept changing while it was being written, or another writer
+    held its lock."""
+
+
+def update_file(
+    path: Path,
+    change: Callable[[dict[str, Any]], None],
+    *,
+    lock: str = _WRITE_LOCK,
+    read: Callable[[Path], str | None] = _text,
+) -> None:
     """Apply ``change`` to the document at ``path`` as ``system_doc.update``
-    does. Raises ``RuntimeError`` when the file kept changing under it."""
+    does, under the lock file ``lock`` beside it, reading the file with
+    ``read``. Raises :class:`KeptChanging` when the file kept changing under
+    it or the lock stayed held, and what ``change`` raises, before anything
+    is written. A change that leaves the document as it was writes
+    nothing."""
     for _ in range(_ATTEMPTS):
-        with _write_lock(path.parent):
-            text = _text(path)
+        with _write_lock(path.parent, lock):
+            text = read(path)
             doc = (yaml.safe_load(text) if text else None) or {}
+            before = copy.deepcopy(doc)
             change(doc)
+            if text is not None and doc == before:
+                return
             new = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=100)
             fd, tmp = tempfile.mkstemp(
                 dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
@@ -251,18 +295,20 @@ def _update(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
                     out.write(new)
                     out.flush()
                     os.fsync(out.fileno())
-                if _sha256(_text(path)) == _sha256(text):
+                if _sha256(read(path)) == _sha256(text):
                     os.replace(tmp, path)
                     return
             finally:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(tmp)
-    raise RuntimeError(f"{path} kept changing while it was being written")
+    raise KeptChanging(f"{path} kept changing while it was being written")
 
 
 @contextlib.contextmanager
-def _write_lock(directory: Path, wait: float = 15.0) -> Iterator[None]:
-    path = directory / _WRITE_LOCK
+def _write_lock(
+    directory: Path, name: str = _WRITE_LOCK, wait: float = 15.0
+) -> Iterator[None]:
+    path = directory / name
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -273,7 +319,7 @@ def _write_lock(directory: Path, wait: float = 15.0) -> Iterator[None]:
                     path.unlink()
                     continue
             if time.monotonic() > deadline:
-                raise RuntimeError(f"{path} is held by another writer") from None
+                raise KeptChanging(f"{path} is held by another writer") from None
             time.sleep(0.05)
             continue
         os.write(fd, f"auto-ontology@{socket.gethostname()}:{os.getpid()}".encode())
