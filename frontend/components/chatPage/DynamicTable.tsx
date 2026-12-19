@@ -9,6 +9,7 @@ import { EmptyState } from '@/common/EmptyState';
 import { Table, TABLE_THEAD_CLASSNAME } from '@/common/Table';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { usePagination } from '@/hooks/usePagination';
+import { useColumnLabels } from '@/lib/columnLabels';
 import { t } from '@/lib/i18n';
 import type { TableColumn } from '@/types/table';
 
@@ -23,8 +24,10 @@ type DynamicTableProps = {
 const LINK_CLASS =
 	'font-medium text-primary-strong underline-offset-2 outline-none hover:underline focus-visible:underline';
 
+/** A result's rows, each column headed as the {@link ColumnLabels} around it call it. */
 export const DynamicTable = ({ table, hidden, linkOf }: DynamicTableProps) => {
 	const { rows } = table;
+	const labels = useColumnLabels();
 	const columns = useMemo(
 		() => table.columns.filter((col) => !hidden?.includes(col)),
 		[table.columns, hidden],
@@ -38,7 +41,7 @@ export const DynamicTable = ({ table, hidden, linkOf }: DynamicTableProps) => {
 		() =>
 			columns.map((col) => ({
 				key: col,
-				header: col,
+				header: labels[col] ?? col,
 				truncate: true,
 				maxWidthClass: 'max-w-[240px]',
 				className: 'text-foreground',
@@ -54,7 +57,7 @@ export const DynamicTable = ({ table, hidden, linkOf }: DynamicTableProps) => {
 				},
 				title: (row) => row[col],
 			})),
-		[columns, linkOf],
+		[columns, linkOf, labels],
 	);
 
 	if (columns.length === 0 || rows.length === 0) {

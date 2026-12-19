@@ -291,8 +291,11 @@ _CATALOG_MODELS = (
             Property("feature_group_version", encode=_integer),
             Property("feature_group_id", encode=_integer),
             Property("feature_store"),
-            # The semantic model over it in the served build (plan D41).
+            # The dataset over it in the served build (plan D41).
             Property("semantic_model"),
+            # The date that dataset's metrics are reported by, as a query of
+            # it names the date: ``order_date``, ``sales_orders.order_date``.
+            Property("reported_by"),
             *_DESCRIBED,
             _WRITTEN,
         ),
@@ -327,8 +330,8 @@ _CATALOG_MODELS = (
             # the column's name is its feature's, which the semantic layer
             # addresses (plan D33).
             Property("source_column", encode=_text(512)),
-            # The group-by over it in the served build, such as
-            # ``order__status`` (plan D41).
+            # The field over it in the served build, such as
+            # ``sales_orders.status`` (plan D41).
             Property("dimension"),
             *_DESCRIBED,
             _WRITTEN,
@@ -836,12 +839,15 @@ encode_names_reason = _text(500)
 # Metrics group: the served build of the system's semantic project, mirrored
 # by reference (plan D41, ``auto_ontology.dal.metrics``)
 #
-#   (:Metric)-[:READS]->(:Table)     each semantic model a metric reads
-#   (:Metric)-[:READS]->(:Column)    each column it reads
+#   (:Metric)-[:READS]->(:Table)     each feature group a metric reads
+#   (:Metric)-[:READS]->(:Column)    each feature it reads
 #
-# ``Table.semantic_model`` and ``Column.dimension`` are the catalog's. A Metric
-# owns nothing; its READS go with it or with what it reads. What was mirrored
-# last is on the Ontology node, ``semantic_digest`` and ``semantic_build``.
+# ``Table.semantic_model`` is the dataset over the feature group,
+# ``Table.reported_by`` the date its metrics are reported by, and
+# ``Column.dimension`` its field over the feature, ``<dataset>.<column>``, as
+# the served catalog has them. A Metric, ``<table>.<field>``, owns nothing;
+# its READS go with it or with what it reads. What was mirrored last is on
+# the Ontology node, ``semantic_digest`` and ``semantic_build``.
 # ---------------------------------------------------------------------------
 
 METRIC = "Metric"
@@ -860,7 +866,7 @@ _METRICS_MODELS = (
             Property("name"),
             Property("label"),
             Property("description"),
-            # simple, ratio, derived, cumulative or conversion.
+            # aggregate, or derived for one that reads other metrics.
             Property("type"),
             Property("origin", encode=_one_of(METRIC_ORIGINS)),
             Property("build_id", encode=_integer),

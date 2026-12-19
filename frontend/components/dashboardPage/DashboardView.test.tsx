@@ -59,14 +59,30 @@ describe('DashboardView', () => {
 		expect(screen.getByText('2 of 24 tiles')).toBeTruthy();
 	});
 
+	it('says how much of a cut result a tile shows', async () => {
+		const part = (more: object): DashboardTile => ({
+			...ORDERS_BY_STATUS,
+			result: {
+				...ORDERS_BY_STATUS.result!,
+				semantic_query: { ...ORDERS_BY_STATUS.result!.semantic_query, cut: true, ...more },
+			},
+		});
+		const { unmount } = show({ ...DASHBOARD, tiles: [part({ rows: 1500, truncated: false })] });
+		expect((await tile(ORDERS_BY_STATUS)).textContent).toContain('first 3 of 1,500 rows');
+		unmount();
+
+		show({ ...DASHBOARD, tiles: [part({ truncated: true })] });
+		expect((await tile(ORDERS_BY_STATUS)).textContent).toContain(
+			'first 3 rows, the query has more',
+		);
+	});
+
 	it('marks a tile whose last refresh was refused as not current, and says why', async () => {
 		show();
 
 		const notice = within(await tile(LOW_STOCK_TILE)).getByRole('status');
 		expect(notice.textContent).toContain('Not current.');
-		expect(notice.textContent).toContain(
-			'product__stock_on_hand is not a group-by a query without metrics can list.',
-		);
+		expect(notice.textContent).toContain('stock_on_hand is not a group-by of sales_products.');
 		expect(notice.textContent).toContain('left the result as it was');
 	});
 
@@ -86,10 +102,86 @@ describe('DashboardView', () => {
 		expect(notice.textContent).toContain('No result.');
 		expect(notice.textContent).toContain('the semantic project serves no build.');
 		expect(notice.textContent).not.toContain('left the result as it was');
-		expect(emptied.textContent).toContain('No result kept');
+		expect(emptied.textContent).toContain('No result of yours yet');
 		expect(within(emptied).queryByRole('img')).toBeNull();
 		expect(within(emptied).queryByRole('table')).toBeNull();
 		expect(within(emptied).getByRole('button', { name: 'Refresh' })).toBeTruthy();
+	});
+
+	it('runs the tiles the member has no result of when it is read, one at a time', async () => {
+		const unseen = [ORDERS_BY_STATUS, LOW_STOCK_TILE].map((each) => ({
+			...each,
+			result: null,
+			refresh_error: null,
+		}));
+		const kept: DashboardTile = {
+			...ORDERS_BY_STATUS,
+			id: '0b0e7a52-6f0c-4c53-9c0a-3f1d1f6b7a19',
+			title: 'Orders by status, refreshed before',
+		};
+		let running = 0;
+		let most = 0;
+		const finish: (() => void)[] = [];
+		const refresh = vi.spyOn(dashboardApi, 'refreshTile').mockImplementation((id) => {
+			running += 1;
+			most = Math.max(most, running);
+			return new Promise((resolve) => {
+				finish.push(() => {
+					running -= 1;
+					resolve(answered([ORDERS_BY_STATUS, LOW_STOCK_TILE].find((t) => t.id === id)!));
+				});
+			});
+		});
+		show({ ...DASHBOARD, tiles: [kept, ...unseen] });
+
+		const first = await tile(ORDERS_BY_STATUS);
+		await waitFor(() => expect(finish).toHaveLength(1));
+		await waitFor(() => expect(first.textContent).toContain('Refreshing'));
+		expect((await tile(LOW_STOCK_TILE)).textContent).toContain('No result of yours yet');
+		await act(async () => finish[0]());
+		await waitFor(() => expect(finish).toHaveLength(2));
+		await act(async () => finish[1]());
+
+		expect(await within(first).findByRole('img')).toBeTruthy();
+		expect(
+			await within(await tile(LOW_STOCK_TILE)).findByText('USB rocket launcher (Gray)'),
+		).toBeTruthy();
+		expect(refresh.mock.calls.map(([id]) => id)).toEqual(unseen.map((t) => t.id));
+		expect(most).toBe(1);
+		// Read silently: only a refresh the member asks for is announced.
+		expect(screen.queryByText('Tile refreshed')).toBeNull();
+	});
+
+	it('leaves a tile it could not run to the member, and says why on Refresh', async () => {
+		const unseen = [ORDERS_BY_STATUS, LOW_STOCK_TILE].map((each) => ({
+			...each,
+			result: null,
+			refresh_error: null,
+		}));
+		const refused = 'The request carries no member token for the semantic layer';
+		const refresh = vi.spyOn(dashboardApi, 'refreshTile').mockResolvedValue({
+			error: true,
+			status: 401,
+			message: refused,
+		} as Awaited<ReturnType<typeof dashboardApi.refreshTile>>);
+		show({ ...DASHBOARD, tiles: unseen });
+
+		const empty = await tile(LOW_STOCK_TILE);
+		// The first refusal ends the run: the second tile is not asked.
+		await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+		expect(
+			within(empty).getByText(
+				'This tile has no result of yours yet. Refresh it to run its query as you.',
+			),
+		).toBeTruthy();
+		expect(within(empty).queryByRole('status')).toBeNull();
+		expect(within(empty).queryByRole('table')).toBeNull();
+
+		fireEvent.click(within(empty).getByRole('button', { name: 'Refresh' }));
+
+		expect(await screen.findByText('Could not refresh the tile')).toBeTruthy();
+		expect(screen.getByText(refused)).toBeTruthy();
+		expect(refresh).toHaveBeenLastCalledWith(LOW_STOCK_TILE.id);
 	});
 
 	it('switches a charted tile between its chart and its table', async () => {
@@ -145,7 +237,7 @@ describe('DashboardView', () => {
 			result: {
 				...LOW_STOCK_TILE.result!,
 				refreshed_at: '2026-12-02T09:00:00Z',
-				rows: [{ product__product_name: 'Void fill 400 L bag', product__stock_on_hand: 9 }],
+				rows: [{ name: 'Void fill 400 L bag', stock_on_hand: 9 }],
 			},
 		};
 		const refresh = vi.spyOn(dashboardApi, 'refreshTile').mockResolvedValue(answered(fresh));
@@ -269,7 +361,14 @@ describe('DashboardView', () => {
 
 		const dialog = screen.getByRole('dialog');
 		const query = within(dialog).getByRole('region', { name: 'Semantic query' });
-		expect(within(query).getByText('Planned SQL')).toBeTruthy();
+		expect(within(query).getByText('Table').nextElementSibling?.textContent).toBe(
+			'sales_orders',
+		);
+		expect(within(query).getByText('MetricFlow SQL')).toBeTruthy();
+		expect(query.textContent).toContain(
+			'AGG("order_count") AS "order_count" FROM "sales_orders"',
+		);
+		expect(within(query).getByText('Compiled SQL')).toBeTruthy();
 		expect(query.textContent).toContain('COUNT(DISTINCT "order_id")');
 		expect(query.textContent).toContain('2025-03-01 to 2025-03-31');
 		expect(dialog.textContent).toContain('Added by scientist on Dec 1, 2026');

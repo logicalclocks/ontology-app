@@ -12,9 +12,10 @@
 #   kind        the reply kinds that are right
 #   query       whether a query of the semantic layer runs
 #   refers_to   for a reply about an earlier turn, that turn's number (from 1)
-#   metrics     one_of: one metric, any of these; same_as: the metrics of
+#   metrics     each <table>.<metric>; one_of: one metric, any of these; same_as: the metrics of
 #               that earlier turn's query, as this run asked them
-#   group_by    is: exactly these; has: at least these
+#   group_by    as the query's table names them; is: exactly these; has: at
+#               least these
 #   filters     none, or each filter that must be there (group_by, op, value)
 #   time_range  none, or the start and end of the period
 #   order_by, limit   as the query must have them
@@ -27,8 +28,8 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [order_count, sales_orders_order_count]}
-      group_by: {is: [order__status]}
+      metrics: {one_of: [sales_orders.order_count]}
+      group_by: {is: [status]}
       filters: none
       time_range: none
   - ask: graph this
@@ -40,21 +41,21 @@ conversations:
   - ask: which status is largest?
     right: {kind: [about_result], query: false, refers_to: 1}
 
-- name: average_quantity_by_month
+- name: average_price_by_month
   turns:
-  - ask: What is the average quantity per order line?
+  - ask: What is the average unit price of what was ordered?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [average_quantity]}
+      metrics: {one_of: [sales_order_lines.average_unit_price]}
       group_by: {is: []}
       filters: none
-  - ask: show me average_quantity by month - graph
+  - ask: show me average_unit_price by month - graph
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [average_quantity]}
-      group_by: {is: [metric_time__month]}
+      metrics: {one_of: [sales_order_lines.average_unit_price]}
+      group_by: {is: ["sales_orders.order_date:month"]}
       filters: none
       shown: any_chart
   - ask: why is it lower in March?
@@ -63,8 +64,8 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [average_quantity]}
-      group_by: {is: [metric_time__month]}
+      metrics: {one_of: [sales_order_lines.average_unit_price]}
+      group_by: {is: ["sales_orders.order_date:month"]}
       filters: none
       time_range: {start: "2025-01-01", end: "2025-12-31"}
 
@@ -76,41 +77,41 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [customer_count]}
-      group_by: {is: [customer__customer_category]}
+      metrics: {one_of: [sales_customers.customer_count]}
+      group_by: {is: [category]}
       filters: none
   - ask: and for Georgia?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [customer_count]}
-      group_by: {has: [customer__customer_category]}
+      metrics: {one_of: [sales_customers.customer_count]}
+      group_by: {has: [category]}
       filters:
-      - {group_by: city__state_province__state_province_name, op: "=", value: Georgia}
+      - {group_by: city.state_province.name, op: "=", value: Georgia}
   - ask: draw a diagram
     right: {kind: [redraw], query: false, refers_to: 3, shown: any_chart}
 
 - name: salesperson_top_five
   turns:
-  - ask: What is the total line amount per salesperson?
+  - ask: What is the revenue per salesperson?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [total_line_amount]}
-      group_by: {is: [order__salesperson]}
+      metrics: {one_of: [sales_order_lines.revenue]}
+      group_by: {is: [sales_orders.salesperson]}
       filters: none
   - ask: top 5 instead
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [total_line_amount]}
-      group_by: {is: [order__salesperson]}
+      metrics: {one_of: [sales_order_lines.revenue]}
+      group_by: {is: [sales_orders.salesperson]}
       filters: none
-      order_by: [-total_line_amount]
+      order_by: [-revenue]
       limit: 5
   - ask: as a bar chart
     right: {kind: [redraw], query: false, refers_to: 2, shown: [bar, hbar]}
-  - ask: what does total_line_amount measure?
+  - ask: what does revenue measure?
     right: {kind: [about_result, information], query: false}
 
 - name: new_question_after_a_follow_up
@@ -119,8 +120,8 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [order_count, sales_orders_order_count]}
-      group_by: {is: [order__status]}
+      metrics: {one_of: [sales_orders.order_count]}
+      group_by: {is: [status]}
       time_range: {start: "2025-01-01", end: "2025-12-31"}
   - ask: only the delivered ones
     right:
@@ -128,14 +129,14 @@ conversations:
       query: true
       metrics: {same_as: 1}
       filters:
-      - {group_by: order__status, op: "=", value: Delivered}
+      - {group_by: status, op: "=", value: Delivered}
       time_range: {start: "2025-01-01", end: "2025-12-31"}
   - ask: How many customers are there per state?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [customer_count]}
-      group_by: {is: [city__state_province__state_province_name]}
+      metrics: {one_of: [sales_customers.customer_count]}
+      group_by: {is: [city.state_province.name]}
       filters: none
       time_range: none
   - ask: graph this
@@ -143,12 +144,12 @@ conversations:
 
 - name: by_month_already
   turns:
-  - ask: What was the total line amount per month in 2025?
+  - ask: What was the revenue per month in 2025?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [total_line_amount]}
-      group_by: {is: [metric_time__month]}
+      metrics: {one_of: [sales_order_lines.revenue]}
+      group_by: {is: ["sales_orders.order_date:month"]}
       filters: none
       time_range: {start: "2025-01-01", end: "2025-12-31"}
   - ask: by month and graph
@@ -164,8 +165,8 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [order_count, sales_orders_order_count]}
-      group_by: {is: [customer__customer_category]}
+      metrics: {one_of: [sales_orders.order_count]}
+      group_by: {is: [customer.category]}
       filters: none
   - ask: what does order_count count?
     right: {kind: [about_result, information], query: false}
@@ -174,14 +175,14 @@ conversations:
       kind: [metric_query]
       query: true
       metrics: {same_as: 1}
-      group_by: {has: [metric_time__month]}
+      group_by: {has: ["order_date:month"]}
       filters: none
   - ask: only 2025
     right:
       kind: [metric_query]
       query: true
       metrics: {same_as: 1}
-      group_by: {has: [metric_time__month]}
+      group_by: {has: ["order_date:month"]}
       filters: none
       time_range: {start: "2025-01-01", end: "2025-12-31"}
 
@@ -191,8 +192,8 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [order_count, sales_orders_order_count]}
-      group_by: {is: [metric_time__month]}
+      metrics: {one_of: [sales_orders.order_count]}
+      group_by: {is: ["order_date:month"]}
       filters: none
       time_range: {start: "2025-01-01", end: "2025-12-31"}
   - ask: graph this
@@ -208,15 +209,15 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [order_line_count]}
-      group_by: {is: [product__product_category]}
+      metrics: {one_of: [sales_order_lines.order_line_count]}
+      group_by: {is: [product.category]}
       filters: none
-  - ask: and the total quantity?
+  - ask: and the units sold?
     right:
       kind: [metric_query]
       query: true
-      metrics: {has: [total_quantity]}
-      group_by: {is: [product__product_category]}
+      metrics: {has: [sales_order_lines.units]}
+      group_by: {is: [product.category]}
       filters: none
   - ask: which category has the smallest?
     right: {kind: [about_result], query: false, refers_to: 2}
@@ -225,12 +226,12 @@ conversations:
 
 - name: new_question_after_a_redraw
   turns:
-  - ask: What is the average line amount per order status?
+  - ask: What is the average unit price per order status?
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [average_line_amount]}
-      group_by: {is: [order__status]}
+      metrics: {one_of: [sales_order_lines.average_unit_price]}
+      group_by: {is: [sales_orders.status]}
       filters: none
   - ask: as a horizontal bar chart
     right: {kind: [redraw], query: false, refers_to: 1, shown: [hbar]}
@@ -238,7 +239,7 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [product_count]}
+      metrics: {one_of: [sales_products.product_count]}
       group_by: {is: []}
       filters: none
       time_range: none
@@ -246,6 +247,6 @@ conversations:
     right:
       kind: [metric_query]
       query: true
-      metrics: {one_of: [product_count]}
-      group_by: {is: [product__product_category]}
+      metrics: {one_of: [sales_products.product_count]}
+      group_by: {is: [category]}
       filters: none

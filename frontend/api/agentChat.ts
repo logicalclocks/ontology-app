@@ -14,4 +14,15 @@ export type AgentChatStatus = {
 export const agentChatApi = {
 	status: (): Promise<ResponseWithError<AgentChatStatus>> =>
 		requests.get<AgentChatStatus>('agent-chat'),
+	/**
+	 * Has the app keep the member's semantic-layer token, which Hopsworks
+	 * sends with this request and which lives five minutes, for the questions
+	 * the agent asks the app for this member: of `conversationId`, the app's
+	 * conversation, or of any when it is not given.
+	 */
+	keepTurn: (conversationId: string | null = null): Promise<ResponseWithError<unknown>> =>
+		requests.post<unknown>(
+			'agent-chat/turn',
+			conversationId != null ? { conversation_id: conversationId } : {},
+		),
 };

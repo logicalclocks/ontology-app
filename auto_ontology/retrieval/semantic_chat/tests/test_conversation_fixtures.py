@@ -14,10 +14,9 @@ from typing import Any
 import pytest
 import yaml
 
-from auto_ontology.hopsworks.tests.semantic_fakes import FakeCatalog, wwi_generated
 from auto_ontology.retrieval.semantic_chat import plan
+from auto_ontology.retrieval.semantic_chat.tests.support import wwi_catalog
 
-GRAINS = frozenset({"day", "week", "month", "quarter", "year"})
 FIXTURE = Path(__file__).with_name("fixtures") / "wwi_conversations.yaml"
 CONVERSATIONS = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))["conversations"]
 TURNS = [
@@ -25,10 +24,6 @@ TURNS = [
     for conversation in CONVERSATIONS
     for number, turn in enumerate(conversation["turns"], start=1)
 ]
-
-
-def _catalog() -> FakeCatalog:
-    return FakeCatalog({"models/generated.yml": wwi_generated()})
 
 
 def test_there_are_about_ten_conversations_of_three_to_five_turns() -> None:
@@ -49,11 +44,11 @@ def test_a_label_names_what_wwi_serves(
         assert 1 <= right["refers_to"] < number
     shown = right.get("shown")
     assert shown in (None, "any_chart") or set(shown) <= set(plan.REDRAW_TYPES)
-    catalog = _catalog()
-    served = {metric.name for metric in catalog.metrics()}
+    catalog = wwi_catalog()
+    served = {metric.name: metric.table for metric in catalog.metrics()}
     wanted = right.get("metrics") or {}
     metrics = [*wanted.get("one_of", []), *wanted.get("has", [])]
-    assert set(metrics) <= served
+    assert set(metrics) <= set(served)
     if "same_as" in wanted:
         assert 1 <= wanted["same_as"] < number
     filters = right.get("filters")
@@ -62,14 +57,9 @@ def test_a_label_names_what_wwi_serves(
         *(right.get("group_by") or {}).get("has", []),
         *(f["group_by"] for f in (filters if isinstance(filters, list) else ())),
     ]
-    for metric in metrics[:1]:
-        offered = catalog.group_bys([metric])
+    for table in {served[metric] for metric in metrics}:
+        offered = catalog.group_bys(table)
         for group_by in named:
-            assert any(g.name == group_by or _grain_of(g, group_by) for g in offered), (
-                f"{metric} has no group-by {group_by}"
+            assert any(g.accepts(group_by) for g in offered), (
+                f"{table} has no group-by {group_by}"
             )
-
-
-def _grain_of(group_by: Any, name: str) -> bool:
-    base, _, grain = name.rpartition("__")
-    return group_by.name == base and group_by.type == "TIME" and grain in GRAINS

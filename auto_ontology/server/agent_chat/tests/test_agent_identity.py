@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""The chat agent as a caller of the app: for whom, and on which routes."""
+"""The chat agent as a caller of the app: for whom, on which routes, and with
+which member's token."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
 import time
+from collections.abc import Iterator
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -16,7 +18,7 @@ from fastapi.testclient import TestClient
 from auto_ontology.agent import link
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz
-from auto_ontology.server.agent_chat import service
+from auto_ontology.server.agent_chat import service, turns
 
 APP_KEY = "app-secret"
 AGENT_KEY = "agent-secret"
@@ -35,7 +37,7 @@ def _proxy_signed(username: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setenv(identity.KEY_ENV, APP_KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
     roles = {"owner": "admin", "scientist": "editor", "observer": "reader"}
@@ -47,6 +49,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         lambda: {
             "POST /api/chat/completions": frozenset({"chat:use"}),
             "POST /api/chat/cancel": frozenset({"conversation:write"}),
+            "POST /api/custom-analyses/suggestions": frozenset({"chat:use"}),
             "GET /api/terms": frozenset({"catalog:read"}),
         },
     )
@@ -59,6 +62,10 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         caller = authz.current_caller(request)
         return {"username": caller.username, "role": caller.role}
 
+    @api.post("/custom-analyses/suggestions")
+    def token(request: Request, conversation_id: str | None = None) -> dict:
+        return {"token": authz.member_token(request, conversation_id)}
+
     @api.post("/chat/cancel")
     def cancel() -> dict:
         return {"cancelled": False}
@@ -68,7 +75,9 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         return []
 
     app.include_router(api, prefix="/api")
-    return TestClient(app)
+    turns.forget()
+    yield TestClient(app)
+    turns.forget()
 
 
 def test_the_agent_asks_as_the_member_it_names_with_their_role(
@@ -140,3 +149,54 @@ def test_the_app_proxys_signature_still_names_a_member(client: TestClient) -> No
 
     assert response.status_code == 200
     assert response.json() == {"username": "owner", "role": "admin"}
+
+
+# -- the token a question of the agent runs with ---------------------------------
+
+
+def _token(client: TestClient, member: str, query: str = "", **headers: str) -> object:
+    return client.post(
+        f"/api/custom-analyses/suggestions{query}",
+        headers={**link.sign(member, AGENT_KEY), **headers},
+    )
+
+
+def test_the_agents_question_for_a_member_uses_the_token_kept_for_them(
+    client: TestClient,
+) -> None:
+    turns.keep("scientist", "t-any")
+    turns.keep("scientist", "t-c1", "c1")
+
+    assert _token(client, "scientist").json() == {"token": "t-any"}
+    assert _token(client, "scientist", "?conversation_id=c1").json() == {
+        "token": "t-c1"
+    }
+    assert _token(client, "scientist", "?conversation_id=c2").json() == {
+        "token": "t-any"
+    }
+
+
+def test_the_agents_question_for_a_member_without_a_kept_token_is_refused(
+    client: TestClient,
+) -> None:
+    turns.keep("scientist", "t-any")
+
+    refused = _token(client, "owner")
+
+    assert refused.status_code == 401
+    assert "keeps no member token of yours" in refused.json()["detail"]
+    assert "t-any" not in refused.text
+
+
+def test_a_token_kept_for_one_conversation_answers_no_other(client: TestClient) -> None:
+    turns.keep("scientist", "t-c1", "c1")
+    assert _token(client, "scientist", "?conversation_id=c2").status_code == 401
+
+
+def test_a_token_on_the_agents_own_request_is_not_taken(client: TestClient) -> None:
+    """The agent reaches the app beside the proxy, which strips what a
+    client sends under the header: only the proxy's requests carry one."""
+    sent = {"X-Hopsworks-User-Token": "t-forged"}
+    assert _token(client, "scientist", **sent).status_code == 401
+    turns.keep("scientist", "t-kept")
+    assert _token(client, "scientist", **sent).json() == {"token": "t-kept"}

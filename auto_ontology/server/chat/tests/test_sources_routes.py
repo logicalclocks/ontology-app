@@ -56,6 +56,11 @@ def _signed(username: str) -> dict[str, str]:
     }
 
 
+def _asking(username: str) -> dict[str, str]:
+    """What Hopsworks sends with a question of ``username``."""
+    return {**_signed(username), authz.TOKEN_HEADER: f"token-of-{username}"}
+
+
 class Worker:
     """A chat worker whose run asked the semantic project and answered."""
 
@@ -137,7 +142,7 @@ def test_the_final_event_and_the_history_carry_the_answers_sources(
     response = client.post(
         "/api/chat/completions",
         json={"question": "Who rented most?", "conversation_id": conversation_id},
-        headers=_signed(SCIENTIST),
+        headers=_asking(SCIENTIST),
     )
 
     assert response.status_code == 200
@@ -191,7 +196,7 @@ def test_the_semantic_layer_is_checked_off_the_event_loop(
     response = client.post(
         "/api/chat/completions",
         json={"question": "Who rented most?"},
-        headers=_signed(SCIENTIST),
+        headers=_asking(SCIENTIST),
     )
 
     assert response.status_code == 409
@@ -204,7 +209,7 @@ def test_a_stateless_question_gets_its_sources_on_the_event_only(
     response = client.post(
         "/api/chat/completions",
         json={"question": "Who rented most?"},
-        headers=_signed(SCIENTIST),
+        headers=_asking(SCIENTIST),
     )
 
     assert response.status_code == 200
@@ -255,7 +260,7 @@ def test_the_entities_resolved_before_the_agent_are_in_the_sources_only(
             "question": "How much did Mary rent?",
             "conversation_id": conversation_id,
         },
-        headers=_signed(SCIENTIST),
+        headers=_asking(SCIENTIST),
     )
 
     events = _events(response.text)

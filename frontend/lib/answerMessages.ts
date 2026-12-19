@@ -81,7 +81,23 @@ export const tileAnswerId = (messages: ChatMessage[], index: number): string | n
 	return query.kind != null && TILE_KINDS.has(query.kind) ? answer.persistedId : null;
 };
 
-/** Message 1: prose, the semantic query and its planned SQL, and a drafted metric, ready the moment the answer lands. */
+/**
+ * Whether `messages[index]`, a Message 2, shows only a part of what its
+ * answer's query has.
+ */
+export const showsPart = (messages: ChatMessage[], index: number): boolean =>
+	isResultMessage(messages[index]) && messages[index - 1]?.semanticQuery?.cut === true;
+
+/**
+ * What the semantic layer calls the columns of `messages[index]`'s rows: of
+ * its own query, or of the answer a Message 2 follows.
+ */
+export const columnLabels = (messages: ChatMessage[], index: number): Record<string, string> =>
+	messages[index]?.semanticQuery?.labels ??
+	(isResultMessage(messages[index]) ? messages[index - 1]?.semanticQuery?.labels : null) ??
+	{};
+
+/** Message 1: prose, the semantic query with its SQL, and a drafted metric, ready the moment the answer lands. */
 export const buildSqlAnswerMessage = (answer: AgentAnswer): AnswerMessage | null => {
 	const { response, sql_code: sqlCode, thoughts } = answer;
 	const prose = stripChartFences(response ?? '');

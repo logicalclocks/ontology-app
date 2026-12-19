@@ -82,11 +82,9 @@
     "count_tiles": "(message_id: 'str | None' = None) -> 'int'",
     "delete_tile": "(tile_id: 'str') -> 'bool'",
     "get_tile": "(tile_id: 'str') -> 'dict[str, Any] | None'",
-    "insert_tile": "(*, tile_id: 'str', title: 'str', kind: 'str', query: 'dict[str, Any]', chart: 'dict[str, Any] | None', conversation_id: 'str | None', message_id: 'str | None', created_by: 'str', result_file: 'str | None') -> 'dict[str, Any]'",
+    "insert_tile": "(*, tile_id: 'str', title: 'str', kind: 'str', query: 'dict[str, Any]', chart: 'dict[str, Any] | None', conversation_id: 'str | None', message_id: 'str | None', created_by: 'str') -> 'dict[str, Any]'",
     "list_tiles": "() -> 'list[dict[str, Any]]'",
     "rename_tile": "(tile_id: 'str', title: 'str') -> 'dict[str, Any] | None'",
-    "set_refresh_error": "(tile_id: 'str', reason: 'str') -> 'bool'",
-    "set_result": "(tile_id: 'str', result_file: 'str') -> 'bool'",
     "tile_of_message": "(message_id: 'str') -> 'dict[str, Any] | None'"
   },
   "datasources": {
@@ -219,20 +217,23 @@
     "drafted_names": "(states: 'tuple[str, ...]' = ('pending_confirmation',)) -> 'set[str]'",
     "get_draft": "(draft_id: 'str') -> 'dict[str, Any] | None'",
     "insert_draft": "(*, asker: 'str', conversation_id: 'str | None', name: 'str', definition: 'str', definition_hash: 'str', words: 'str', question: 'str', query: 'dict[str, Any]') -> 'dict[str, Any]'",
+    "mark_saved": "(draft_id: 'str') -> 'bool'",
     "move_draft": "(draft_id: 'str', *, from_states: 'tuple[str, ...]', state: 'str', message: 'str | None' = None, build_id: 'int | None' = None) -> 'bool'"
   },
   "metrics": {
     "MirrorWrite": "class(object)",
     "MirroredMetric": "class(object)",
+    "advance_semantic_mirror": "(build_id: 'int') -> 'None'",
     "fetch_column_dimensions": "(columns: 'Sequence[tuple[str | None, str, str]]') -> 'dict[tuple[str | None, str, str], str]'",
     "fetch_counting": "(counted: 'str', models: 'Sequence[str]') -> 'dict[str, Any]'",
     "fetch_metric_counts": "(term_ids: 'Sequence[str]') -> 'list[dict[str, Any]]'",
     "fetch_metrics": "() -> 'list[dict[str, Any]]'",
+    "fetch_reporting_dates": "() -> 'dict[str, str]'",
     "fetch_semantic_context": "(*, term_ids: 'Sequence[str]' = (), attribute_ids: 'Sequence[str]' = (), metric_ids: 'Sequence[str]' = (), table_ids: 'Sequence[str]' = ()) -> 'dict[str, Any]'",
     "fetch_semantic_tables": "(database_name: 'str') -> 'list[dict[str, Any]]'",
     "fetch_term_metrics": "(term_id: 'str') -> 'dict[str, list[dict[str, Any]]]'",
     "name_forms": "(name: 'str') -> 'set[str]'",
-    "replace_semantic_mirror": "(*, build_id: 'int', digest: 'str', semantic_models: 'Mapping[int, str]', dimensions: 'Mapping[tuple[int, str], str]', metrics: 'Sequence[MirroredMetric]') -> 'MirrorWrite'",
+    "replace_semantic_mirror": "(*, build_id: 'int', digest: 'str', semantic_models: 'Mapping[int, str]', reported_by: 'Mapping[int, str]', dimensions: 'Mapping[tuple[int, str], str]', metrics: 'Sequence[MirroredMetric]') -> 'MirrorWrite'",
     "semantic_mirror_state": "() -> 'dict[str, Any]'"
   },
   "migrations": {

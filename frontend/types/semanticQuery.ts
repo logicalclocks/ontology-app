@@ -4,15 +4,24 @@
 
 /** Mirrors `QueryRequest.record()` in `auto_ontology/hopsworks/semantic_project.py`. */
 export type SemanticRequest = {
+	/** The one table the query reads, a dataset or a constellation. */
+	table: string | null;
+	/** Metrics of `table`, by their name in it. */
 	metrics: string[];
+	/**
+	 * Fields of `table` by their paths: its own (`status`), one over relationships
+	 * (`customer.category`), a date with a grain after a colon (`order_date:month`).
+	 */
 	group_by: string[];
+	/** Trino SQL conditions over fields by their paths. */
 	where: string[];
 	filters: { group_by: string; op: string; value: unknown }[];
 	having: { metric: string; op: string; value: unknown }[];
 	/** A leading `-` sorts descending. */
 	order_by: string[];
 	limit: number | null;
-	time_range: { start: string | null; end: string | null } | null;
+	/** Bounds the date `field` names, both ends inclusive. */
+	time_range: { field: string; start: string | null; end: string | null } | null;
 	/** `false` lists every row, not each distinct combination. */
 	apply_group_by: boolean;
 };
@@ -28,12 +37,13 @@ export type MetricDraftState =
 /** Mirrors `MetricDraft` in `auto_ontology/server/models.py`. */
 export type MetricDraft = {
 	id: string;
+	/** `<dataset>.<metric>`. */
 	name: string;
 	label: string;
 	/** What a confirmation names: the sha256 of `definition`. */
 	hash: string;
 	words: string;
-	/** The YAML saved as `models/drafted/<name>.yml` once confirmed. */
+	/** The `knowledge:` YAML saved under `models/drafted/` once confirmed. */
 	definition: string;
 	state: MetricDraftState;
 	/** The semantic layer's message when the confirmation failed or waits. */
@@ -80,17 +90,19 @@ export type SemanticQuery = {
 	 */
 	kind?: string | null;
 	request?: SemanticRequest | null;
-	/** The SQL the gateway planned, which is what Trino ran. */
+	/** What the semantic layer calls the answer's columns, of those it labels. */
+	labels?: Record<string, string> | null;
+	/** The MetricFlow SQL statement the app sent to the semantic layer for `request`. */
+	statement?: string | null;
+	/** The SQL the semantic layer compiled `statement` to, which is what Trino ran. */
 	sql?: string | null;
 	rows?: number | null;
-	/** The answer keeps fewer rows than came back. */
+	/** The answer holds only a part of what the query has, for the gateway's row cap or the app's own. */
 	cut?: boolean | null;
 	/** The gateway's row cap cut the result. */
 	truncated?: boolean | null;
 	/** `hit`, `miss` or `bypass`. */
 	cache?: string | null;
-	/** An export the rows were read from, as `export:<name>`. */
-	served_from?: string | null;
 	stale?: boolean | null;
 	/** What a `no_dimension` answer says has to be added. */
 	missing?: string | null;

@@ -25,7 +25,7 @@
 		"one": "{count} question loaded",
 		"other": "{count} questions loaded"
 	},
-	"analysis.compact.rejectMessage": "A rejected question leaves this list and the chat's examples, is not suggested again, and its saved query leaves the semantic layer at the next publication.",
+	"analysis.compact.rejectMessage": "A rejected question leaves this list and the chat's examples and is not suggested again. The saved query of one that was certified leaves the semantic layer at the next publication.",
 	"analysis.compact.rejectTitle": {
 		"one": "Reject {count} question?",
 		"other": "Reject {count} questions?"
@@ -49,7 +49,7 @@
 	"analysis.list.loading": "Loading custom analyses",
 	"analysis.list.searchLabel": "Search custom analyses",
 	"analysis.list.searchPlaceholder": "Search Custom Analyses…",
-	"analysis.page.description": "Questions the semantic layer answers with a saved query, suggested by the ontology and certified by a Data owner.",
+	"analysis.page.description": "Questions the semantic layer answers, suggested by the ontology and certified by a Data owner. A certified question is a saved query of the semantic project.",
 	"analysis.page.title": "Analysis",
 	"analysis.publication.jobActive": "A compile job is running; the semantic layer gets this change from it or from the next one.",
 	"analysis.publication.notStarted": "Could not start the compile job; the semantic layer gets this change with the next compile.",
@@ -60,8 +60,10 @@
 	"analysis.query.limit": "Limit",
 	"analysis.query.metrics": "Metrics",
 	"analysis.query.orderedBy": "Ordered by",
+	"analysis.query.sql": "MetricFlow SQL",
 	"analysis.query.suggestedByModel": "Suggested by {model}.",
 	"analysis.query.suggestedByTheModel": "Suggested by the model.",
+	"analysis.query.table": "Table",
 	"analysis.query.title": "Semantic layer query {name} of {database}",
 	"analysis.query.where": "Where"
 }

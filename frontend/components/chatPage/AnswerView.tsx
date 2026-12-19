@@ -7,7 +7,7 @@ import { useParams } from 'react-router';
 import { conversationsApi, toConversation } from '@/api/conversations';
 import { dashboardApi } from '@/api/dashboard';
 import { Notifier } from '@/common/notifier';
-import { tileAnswerId } from '@/lib/answerMessages';
+import { columnLabels, showsPart, tileAnswerId } from '@/lib/answerMessages';
 import { showsGraphItems } from '@/lib/graphItems';
 import { t } from '@/lib/i18n';
 import type { ChatMessage } from '@/types/chat';
@@ -130,6 +130,8 @@ export const AnswerView = () => {
 						hideText={offset === 0}
 						hideTime
 						graphItems={showsGraphItems(messages, index)}
+						part={showsPart(messages, index)}
+						labels={columnLabels(messages, index)}
 						footer={
 							answerId != null ? (
 								<AddToDashboard

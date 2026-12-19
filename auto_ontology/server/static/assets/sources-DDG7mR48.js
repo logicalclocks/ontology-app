@@ -1,0 +1,1 @@
+import{a as e}from"./i18n-VY2nP8LN.js";var t={list:()=>e.get(`sources`),tables:(t,n)=>e.get(`sources/available/tables`,{data_source:t,database:n}),featureGroups:()=>e.get(`sources/available/feature-groups`),add:t=>e.post(`sources`,t),change:t=>e.put(`sources`,t),remove:t=>e.delete(`sources?schema=${encodeURIComponent(t)}`),ingest:()=>e.post(`sources/ingest`)};export{t};

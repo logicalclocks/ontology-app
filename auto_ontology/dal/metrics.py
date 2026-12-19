@@ -5,10 +5,12 @@
 """The system's semantic project in the graph (plans D40 and D41): what its
 generator reads, and the mirror of the build the semantic layer serves.
 
-The mirror is by reference: ``Table.semantic_model`` names the semantic
-model over a feature group, ``Column.dimension`` the group-by over a column,
-and a ``Metric`` node each metric, with a ``READS`` relationship to each
-table and column it reads. The digest of the build it was written from and
+The mirror is by reference: ``Table.semantic_model`` names the dataset over
+a feature group and ``Table.reported_by`` the date that dataset's metrics are
+reported by, ``Column.dimension`` the dataset's field over a column
+(``<dataset>.<column>``), and a ``Metric`` node each metric
+(``<table>.<field>``), with a ``READS`` relationship to each table and
+column it reads. The digest of the build it was written from and
 the build's id are on the ``Ontology`` node, so that a build whose
 definitions did not change is not written again.
 """
@@ -132,6 +134,18 @@ def semantic_mirror_state() -> dict[str, Any]:
     return dict(found[0]) if found else {"digest": None, "build_id": None}
 
 
+def advance_semantic_mirror(build_id: int) -> None:
+    """Record ``build_id`` as the build the graph mirrors, one whose
+    definitions have the digest the graph mirrors already: nothing else is
+    written."""
+    cypher.write(
+        "MATCH (o:Ontology {id: $id})\n"
+        f"SET o.{graph_schema.SEMANTIC_BUILD} = $build_id",
+        id=graph_schema.ONTOLOGY_ID,
+        build_id=build_id,
+    )
+
+
 @dataclass(frozen=True)
 class MirroredMetric:
     """A metric as the mirror writes it."""
@@ -142,8 +156,8 @@ class MirroredMetric:
     type: str
     origin: str
     fingerprint: str
-    #: ``(feature group id, None)`` for each semantic model it reads, and
-    #: ``(feature group id, feature)`` for each column.
+    #: ``(feature group id, None)`` for each feature group it reads, and
+    #: ``(feature group id, feature)`` for each feature.
     reads: tuple[tuple[int, str | None], ...] = ()
 
 
@@ -161,11 +175,13 @@ def replace_semantic_mirror(
     build_id: int,
     digest: str,
     semantic_models: Mapping[int, str],
+    reported_by: Mapping[int, str],
     dimensions: Mapping[tuple[int, str], str],
     metrics: Sequence[MirroredMetric],
 ) -> MirrorWrite:
     """Make the graph mirror the build ``build_id`` whose definitions have
-    ``digest``: ``semantic_models`` by feature group id, ``dimensions`` by
+    ``digest``: ``semantic_models`` by feature group id, ``reported_by``
+    the date each is reported by, by the same, ``dimensions`` by
     feature group id and feature (matched whatever the case), and
     ``metrics``. What the graph mirrored before and the build no longer
     defines is removed. A feature group or a feature the graph does not
@@ -178,18 +194,22 @@ def replace_semantic_mirror(
             for row in cypher.read(
                 "MATCH (t:Table) WHERE t.feature_group_id IS NOT NULL\n"
                 "RETURN t.id AS id, t.feature_group_id AS feature_group_id,\n"
-                "  t.semantic_model AS semantic_model"
+                "  t.semantic_model AS semantic_model, t.reported_by AS reported_by"
             )
         }
-        _set_property(
-            "Table",
-            "semantic_model",
-            {
-                row["id"]: semantic_models.get(group)
-                for group, row in tables.items()
-                if row["semantic_model"] is not None or group in semantic_models
-            },
-        )
+        for name, defined in (
+            ("semantic_model", semantic_models),
+            ("reported_by", reported_by),
+        ):
+            _set_property(
+                "Table",
+                name,
+                {
+                    row["id"]: defined.get(group)
+                    for group, row in tables.items()
+                    if row[name] is not None or group in defined
+                },
+            )
         columns = _columns_of(tables)
         wanted = {
             columns[(group, feature.lower())]["id"]: name
@@ -360,13 +380,13 @@ def fetch_semantic_context(
     columns, those the metrics read, and ``table_ids``.
 
     ``tables`` are those reached that are feature groups, by name and id:
-    ``id``, ``name``, ``semantic_model``, ``pk``, ``description``, ``term``
-    (the lowest-id Term it represents) and ``columns`` by position: ``id``,
-    ``name``, ``data_type``, ``description`` and ``dimension`` (the group-by
-    over it in the served build). ``metrics`` are the names of
-    the mirrored metrics among ``metric_ids`` and of those that read a table
-    reached, sorted. ``attribute_dimensions`` maps each attribute to the
-    group-by over its column, when there is one. ``terms`` are the Terms of
+    ``id``, ``name``, ``semantic_model`` (the dataset over it), ``pk``,
+    ``description``, ``term`` (the lowest-id Term it represents) and
+    ``columns`` by position: ``id``, ``name``, ``data_type``, ``description``
+    and ``dimension`` (the field over it in the served build). ``metrics``
+    are the names of the mirrored metrics among ``metric_ids`` and of those
+    that read a table reached, sorted. ``attribute_dimensions`` maps each
+    attribute to the field over its column, when there is one. ``terms`` are the Terms of
     ``term_ids`` with ``name``, ``description`` and ``synonyms``.
     """
     terms = cypher.read_rows(
@@ -494,12 +514,25 @@ def fetch_semantic_context(
     }
 
 
+def fetch_reporting_dates() -> dict[str, str]:
+    """The date the metrics of each dataset of the served build are reported
+    by, as a query of the dataset names it, for those with one."""
+    return {
+        row["dataset"]: row["date"]
+        for row in cypher.read(
+            "MATCH (t:Table)\n"
+            "WHERE t.semantic_model IS NOT NULL AND t.reported_by IS NOT NULL\n"
+            "RETURN t.semantic_model AS dataset, t.reported_by AS date"
+        )
+    }
+
+
 def fetch_column_dimensions(
     columns: Sequence[tuple[str | None, str, str]],
 ) -> dict[tuple[str | None, str, str], str]:
-    """The group-by over each column ``(schema, table, column)`` that has
-    one in the served build, matched by exact name; a ``None`` schema
-    matches any."""
+    """The field over each column ``(schema, table, column)`` that has one
+    in the served build, ``<dataset>.<column>``, matched by exact name; a
+    ``None`` schema matches any."""
     wanted = sorted(
         {(schema or "", table, column) for schema, table, column in columns}
     )
@@ -533,8 +566,8 @@ def fetch_term_metrics(term_id: str) -> dict[str, list[dict[str, Any]]]:
     ``term_id``: ``metrics``, each that reads one of them or one of their
     columns (``id``, ``name``, ``label``, ``description``, ``type``,
     ``origin``), by name; and ``dimensions``, each column of them with a
-    group-by (``column_id``, ``column_name``, ``table_id``, ``table_name``,
-    ``dimension``), by dimension. Both empty for an unknown Term."""
+    field (``column_id``, ``column_name``, ``table_id``, ``table_name``,
+    ``dimension``), by field. Both empty for an unknown Term."""
     table_ids = sorted(
         row["id"]
         for row in cypher.read(
@@ -628,7 +661,8 @@ def fetch_counting(counted: str, models: Sequence[str]) -> dict[str, Any]:
     person rejected, each with ``id`` and ``name``; ``broader``, the ids of the Terms they are a kind
     of, by ``IS_A`` none rejected, any number of steps up; and ``models``,
     by the name of each of the semantic ``models``, the Terms its table
-    represents, each with ``id``, ``name`` and ``synonyms``."""
+    represents, each with ``id``, ``name`` and ``synonyms``. A model is a
+    dataset of the served build."""
     wanted = name_forms(counted)
     terms = [
         {"id": row["id"], "name": row["name"]}

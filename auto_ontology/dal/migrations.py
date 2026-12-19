@@ -172,6 +172,9 @@ ALTERATIONS: list[Step] = [
             "delete_hold_file_id": "BIGINT NULL",
         },
     ),
+    _adding(
+        s.METRIC_DRAFT_SAVED_STEP, s.metric_drafts, {"saved_at": "DATETIME(6) NULL"}
+    ),
 ]
 
 

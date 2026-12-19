@@ -3,10 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The strong model's one structured answer to a question (plan D42 step 5,
-D43): a metric query, a listing, "no metric fits" with a drafted metric,
-"no dimension or join for this", or an answer about the ontology itself;
-the messages that ask for it, and the check of its names against what the
-gateway listed (step 6). A question about the ontology's structure is
+D43): a metric query or a listing of one table, "no metric fits" with a
+drafted metric, "no group-by for this", or an answer about the ontology
+itself; the messages that ask for it, and the check of its query against
+the served catalog (step 6). The query is a
+:class:`~auto_ontology.hopsworks.semantic_project.QueryRequest`, which
+:mod:`auto_ontology.hopsworks.semantic_sql` writes as MetricFlow SQL. A
+question about the ontology's structure is
 answered by one of the app's fixed graph queries (``graph``,
 :mod:`.graph_queries`), which the reply names with its parameters.
 
@@ -36,10 +39,17 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from auto_ontology.hopsworks.semantic_project import (
+    PATH,
+    Catalog,
     GatewayMetric,
     GroupBy,
     QueryRequest,
+    TimeRange,
+    own_name,
+    own_order,
+    split_grain,
 )
+from auto_ontology.hopsworks.semantic_sql import Unrendered, statement
 from auto_ontology.retrieval.semantic_chat import graph_queries
 from auto_ontology.retrieval.semantic_chat.citations import CitedStatement
 from auto_ontology.retrieval.semantic_chat.documents import Offered, prompt_part
@@ -75,22 +85,6 @@ KINDS = (
 DOCUMENT = "document"
 #: The kinds of a question the documents offer passages.
 DOCUMENT_KINDS = (*KINDS, DOCUMENT)
-OPERATORS = frozenset(
-    {
-        "=",
-        "!=",
-        "<>",
-        "<",
-        "<=",
-        ">",
-        ">=",
-        "IN",
-        "NOT IN",
-        "IS NULL",
-        "IS NOT NULL",
-        "LIKE",
-    }
-)
 #: Characters of the user message, at most.
 PROMPT_LIMIT = 40_000
 #: The conversation as the plan is shown it: the turns the conversation's
@@ -107,28 +101,30 @@ CONTEXT_VALUE_CHARS = 60
 #: The chart types a redraw may ask for, ``table`` for the rows as a table.
 REDRAW_TYPES = ("bar", "hbar", "line", "area", "grouped-bar", "delta", "kpi", "table")
 _DESCRIPTION_CHARS = 160
+_COLUMN_CHARS = 80
 _LISTING_LIMIT = 80
-_TEMPLATE_NAME = re.compile(r"(?:Dimension|TimeDimension|Entity)\(\s*'([^']+)'")
 
 _SYSTEM = """\
-You answer a question about data with one query of a semantic layer, or say \
-why no query answers it. Choose one kind:
+You answer a question about data with one query of one table of a semantic \
+layer, or say why no query answers it. Choose one kind:
 
-- metric_query: one or more listed metrics. Each group_by, filter and \
-order_by name must be in the group-by set of every metric of the query.
+- metric_query: one or more listed metrics, all of one table. Each group_by, \
+filter and order_by name must be in that table's group-by set.
 - listing: the question asks for rows or values rather than an aggregate. \
-group_by and filters only from "Group-bys for listings", no metrics. \
-every_row true lists every row, false each distinct combination once.
-- no_metric_fits: no listed metric measures what is asked, but a semantic \
-model shown has the columns to compute it. Draft one metric in draft, and \
-write the query as if it existed: metrics [the draft's name], with group_by \
-and filters its semantic model offers. A filter, group-by or time range the \
-question adds belongs in the query and is never a reason to draft: the sales \
-of one region are a listed sales metric with a filter on the region.
+table is the listed table to list from, group_by and filters only from its \
+group-by set, no metrics. every_row true lists every row, false each \
+distinct combination once.
+- no_metric_fits: no listed metric measures what is asked, but a dataset \
+shown has the columns to compute it. Draft one metric in draft, and write \
+the query as if it existed: metrics [<dataset>.<the draft's name>], with \
+group_by and filters of that dataset's group-by set. A filter, group-by or \
+time range the question adds belongs in the query and is never a reason to \
+draft: the sales of one region are a listed sales metric with a filter on \
+the region.
 - no_dimension: a listed metric measures it, but the question groups or \
-filters by something no listed group-by covers (no dimension, or no join). \
-Say in missing what has to be added to the semantic project. A drafted \
-metric cannot add a dimension.
+filters by something its table's group-by set does not cover. Say in missing \
+what has to be added to the semantic project. A drafted metric cannot add a \
+group-by.
 - information: a question about the ontology itself (what a term means, \
 which metrics or tables there are), answered in answer from the ontology \
 shown, with no query.
@@ -160,8 +156,8 @@ may leave out or add something: plan from the question as asked and the \
 conversation.
 - A question that changes an earlier turn's query (by month, only 2025, top \
 5 instead, and for Georgia?) is a metric_query or a listing built from that \
-query: keep its metrics, group-bys, filters, time range and order, and \
-change only what the question changes. refers_to is that turn.
+query: keep its table, metrics, group-bys, filters, time range and order, \
+and change only what the question changes. refers_to is that turn.
 - A question that asks something new is planned from nothing: it keeps no \
 metric, group-by, filter or time range of an earlier turn, and refers_to is \
 null.
@@ -170,46 +166,59 @@ certified ones) is a graph reply with that turn's graph query and only what \
 the question changes; refers_to is that turn.
 
 Names and values:
-- Use names exactly as listed; never make one up. A time group-by takes one \
-of its grains as a suffix, as metric_time__month. A period of the metric's \
-own time (by month, per year) is metric_time with that grain; another time \
-group-by only for another date the question names.
-- A group-by marked (entity) returns the key's ids, which name nothing to a \
-reader. For "which X" or "per X", group by a dimension of that entity that \
-names it (a name, code or label, as store__region__region_code rather than \
-store__region); group by the entity only when the question \
-asks for ids or no dimension of it names it.
+- Use names exactly as listed; never make one up. A metric is named \
+<table>.<metric>, as listed. table is the table the query reads: the table \
+of its metrics, or for a listing the table it lists from.
+- A group-by is a name of the table's group-by set: one of its own fields \
+(status), or a field of a related table by its path, the relationships that \
+reach it and the field with dots between (customer.country, \
+customer.region.name). For \
+"which X" or "per X", group by a field that names X (a name, code or label) \
+rather than its id, unless the question asks for ids.
+- A date takes one of its grains after a colon, as order_date:month. A \
+table's metrics are reported by the date it lists as "reported by": a \
+period of the metric's own time (by month, per year) is that date with the \
+grain, as order_date:month or sales_orders.order_date:year; another date \
+only when the question names it.
 - filters: group_by, op (one of = != < <= > >= IN, NOT IN, LIKE, IS NULL, \
 IS NOT NULL) and value as a JSON literal: "Delivered", 20, ["SE", "NO"], or \
 null for IS NULL.
-- where only for what filters cannot say (OR, expressions), in the form \
-{{ Dimension('order__status') }} = 'Delivered'.
+- where only for what filters cannot say (OR, expressions): a Trino SQL \
+condition over the table's group-bys, as status = 'Delivered' OR \
+customer.country = 'SE'. A grain is written DATE_TRUNC('month', order_date) \
+in it, never with a colon.
 - having filters on a metric's value: metric, op, value.
 - order_by names a metric or a group-by of the query; a leading - sorts \
 descending. Set limit for a top or bottom few, otherwise null.
-- time_start and time_end bound metric_time, inclusive ISO dates, only for \
-a period the question names, relative (today, this month, last year) or \
-absolute (March 2025, in 2025); only with metrics whose set lists \
-metric_time. period quotes the words that name it, exactly as the question \
+- time_start and time_end bound the date the table is reported by, \
+inclusive ISO dates, only for a period the question names, relative (today, \
+this month, last year) or absolute (March 2025, in 2025); a table reported \
+by no date takes a filter on one of its dates instead, and so does a period \
+of another date. period quotes the words that name it, exactly as the question \
 or the earlier turn whose time range the query keeps writes them. A \
 question that names no period has no time range and period null, whatever \
 the date: today's date is given to resolve a relative period, never to add \
 one.
-- A value under "Values named in the question" is filtered on with its \
-group-by and that exact value.
+- A value under "Values named in the question" is filtered on with the \
+group-by listed for it in the query's table and that exact value.
 
 A drafted metric:
-- simple: semantic_model, agg (sum, count, count_distinct, min, max or \
-average), expr over that model's own columns, agg_time_dimension when the \
-model has a time dimension (or entity__dimension one join away), and an \
-optional filter in the template form.
-- ratio: numerator and denominator, two listed metrics.
-- derived: expr over input metrics, each named in metrics.
-- filter applies to the whole metric, to a ratio's numerator and denominator \
-alike. A share of a subset is therefore a simple metric: average of CASE WHEN \
-<condition> THEN 1 ELSE 0 END.
-- name in snake_case and not a listed metric's; label and description say \
-what it measures.
+- dataset is a dataset shown under "Datasets and their columns", the one \
+whose rows the metric measures.
+- expr is Trino SQL: one aggregate over that dataset's own columns, such as \
+SUM(quantity * unit_price), COUNT(DISTINCT customer_id), \
+AVG(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) for the share of a \
+subset or AVG(DATE_DIFF('day', order_date, delivered_on)) for a time \
+between two dates; or an expression over listed metrics of that dataset, each read as \
+AGG(<metric>), such as \
+CAST(AGG(revenue) AS DOUBLE) / NULLIF(AGG(order_count), 0).
+- A division is always written CAST(a AS DOUBLE) / NULLIF(b, 0): whole \
+numbers divide as whole numbers, so a share of two counts would read 0.
+- Trino's date functions are DATE_DIFF('day', earlier, later), \
+DATE_TRUNC('month', order_date), DATE_ADD('day', 7, order_date) and \
+YEAR(order_date): never DATEDIFF, DATEADD or another dialect's.
+- name in snake_case and not a metric of that dataset; label and \
+description say what it measures.
 
 Counts:
 - counts names what a question that asks how many counts: the Term of the \
@@ -217,13 +226,13 @@ ontology or of a statement of the documents that names it (Customer, \
 Backorder), else the thing as the question says it, singular; null for any \
 other question.
 - A count is answered only by a metric that counts that very thing: the rows \
-of its semantic model are it, as its label, its description and the Term of \
-the model say. A count of something else is never an answer, not even the \
+of its dataset are it, as its label, its description and the Term of the \
+dataset say. A count of something else is never an answer, not even the \
 closest one: a count of orders does not count backorders. A kind of the \
 thing a metric counts is counted with a filter that selects the kind. When \
 no listed metric counts the thing, the kind is no_metric_fits, with a draft \
-only over a semantic model whose rows are the thing, and with no such model \
-no draft.
+only over a dataset whose rows are the thing, and with no such dataset no \
+draft.
 
 The ontology's graph (kind graph):
 - graph names one query: count, the items of type, or of each of types \
@@ -302,7 +311,7 @@ question about what a term means is a document question when a \
 passage states it. A question that also asks for a number, a total or rows \
 of the data is never a document question: it is a metric_query or a \
 listing with with_documents true. Nor is a question for the values a \
-group-by for listings holds (which statuses the orders have, which \
+group-by of a table holds (which statuses the orders have, which \
 categories there are), even when a passage lists them: the data is the \
 system of record and the documents describe it, so it is a listing, with \
 with_documents true when the passages state them too.
@@ -333,20 +342,14 @@ class PlanHaving(StrictLLMOutputModel):
 
 
 class DraftMetric(StrictLLMOutputModel):
-    """A metric the model drafts for a question no metric answers."""
+    """A metric the model drafts for a question no metric answers: an
+    aggregate calculation of ``dataset``."""
 
     name: str
     label: str
     description: str
-    type: str
-    semantic_model: str | None
-    agg: str | None
-    expr: str | None
-    agg_time_dimension: str | None
-    numerator: str | None
-    denominator: str | None
-    metrics: list[str]
-    filter: str | None
+    dataset: str
+    expr: str
 
 
 class ChartAsked(StrictLLMOutputModel):
@@ -385,6 +388,7 @@ class SemanticPlan(StrictLLMOutputModel):
     """The model's reply."""
 
     kind: str
+    table: str | None
     metrics: list[str]
     group_by: list[str]
     filters: list[PlanFilter]
@@ -431,10 +435,11 @@ Ask = Callable[[list[BaseMessage], type[SemanticPlan]], SemanticPlan | None]
 
 @dataclass(frozen=True)
 class Anchor:
-    """A name in the question resolved to a stored value of a group-by."""
+    """A name in the question resolved to a stored value of a field,
+    ``<dataset>.<column>``."""
 
     phrase: str
-    group_by: str
+    field: str
     value: str
 
 
@@ -462,6 +467,8 @@ class Earlier:
     message_id: str | None = None
     #: For a graph answer, its graph query (:meth:`.graph_queries.Answer.record`).
     graph: Mapping[str, Any] | None = None
+    #: Whether its rows are only a part of what its query has.
+    cut: bool | None = None
 
     @property
     def subject(self) -> str:
@@ -480,17 +487,19 @@ class Earlier:
 
 @dataclass
 class Offer:
-    """What one question is shown: names from the gateway, the rest from
-    the graph."""
+    """What one question is shown: names from the served catalog, the rest
+    from the graph."""
 
     question: str
+    #: Metrics, each ``<table>.<field>``.
     metrics: list[GatewayMetric]
-    #: Each shown metric's group-bys, as the gateway listed them.
+    #: What a query of each table offered can group and filter by, by table:
+    #: the tables of the metrics and those a listing may read.
     group_bys: dict[str, list[GroupBy]]
-    #: Group-bys a listing may use.
-    listing: list[GroupBy]
+    #: The date each table's metrics are reported by, of those with one.
+    reported_by: dict[str, str] = field(default_factory=dict)
     anchors: list[Anchor] = field(default_factory=list)
-    #: Semantic models a draft may read, as the tables of
+    #: Datasets a draft may read, as the tables of
     #: :func:`~auto_ontology.dal.metrics.fetch_semantic_context`.
     tables: list[dict[str, Any]] = field(default_factory=list)
     terms: list[dict[str, Any]] = field(default_factory=list)
@@ -539,19 +548,22 @@ def _clip(text: Any, limit: int = _DESCRIPTION_CHARS) -> str:
 def _group_by_text(group_by: GroupBy) -> str:
     if group_by.time:
         return f"{group_by.name} (time: {'|'.join(group_by.grains) or 'any grain'})"
-    if group_by.type == "ENTITY":
-        return f"{group_by.name} (entity)"
     return group_by.name
 
 
-def group_by_list(group_bys: Sequence[GroupBy]) -> str:
-    """``group_bys`` as a prompt lists a group-by set."""
-    return ", ".join(_group_by_text(g) for g in group_bys)
+def table_line(table: str, group_bys: Sequence[GroupBy], date: str | None) -> str:
+    """``table`` as a prompt lists it: the ``date`` its metrics are reported
+    by, and its group-by set."""
+    reported = f" (reported by: {date})" if date else ""
+    listed = ", ".join(_group_by_text(g) for g in group_bys)
+    return f"- {table}{reported}: {listed or '(none)'}"
 
 
 def _table_text(table: Mapping[str, Any]) -> str | None:
-    model = table.get("semantic_model")
-    if not model:
+    """A dataset and what the ontology says of its columns, which the served
+    catalog does not describe."""
+    dataset = table.get("semantic_model")
+    if not dataset:
         return None
     keys = set(table.get("pk") or ())
     columns = []
@@ -559,9 +571,24 @@ def _table_text(table: Mapping[str, Any]) -> str | None:
         notes = [str(column.get("data_type") or "?")]
         if column["name"] in keys:
             notes.append("key")
-        columns.append(f"{column['name']} ({', '.join(notes)})")
-    head = f"- {model}" + (f" ({table['term']})" if table.get("term") else "")
-    return f"{head}: {', '.join(columns)}"
+        told = f"{column['name']} ({', '.join(notes)})"
+        if column.get("description"):
+            told += f": {_clip(column['description'], _COLUMN_CHARS)}"
+        columns.append(told)
+    head = f"- {dataset}" + (f" ({table['term']})" if table.get("term") else "")
+    return f"{head}: {'; '.join(columns)}"
+
+
+def _anchor_text(anchor: Anchor, group_bys: Mapping[str, Sequence[GroupBy]]) -> str:
+    """``anchor`` with the group-by each offered table reads its field as."""
+    found = [
+        f"{group_by.name} in {table}"
+        for table, offered in group_bys.items()
+        for group_by in offered
+        if group_by.field == anchor.field
+    ]
+    where = f" (as {', '.join(found)})" if found else ""
+    return f'- "{anchor.phrase}": {anchor.field} = {json.dumps(anchor.value)}{where}'
 
 
 def request_text(request: QueryRequest) -> str:
@@ -613,6 +640,7 @@ def _turn_text(turn: Earlier) -> str:
         lines.append(
             f"Result shown as {shown_as(turn.shown)}: {len(turn.rows)} rows, columns "
             f"{', '.join(turn.columns)}"
+            + (", only a part of what the query has" if turn.cut else "")
             + (f"; the first {len(rows)}:" if len(rows) < len(turn.rows) else ":")
         )
         lines += [
@@ -654,7 +682,6 @@ def messages(offer: Offer) -> list[BaseMessage]:
     Parts at the end are dropped until the user message fits
     :data:`PROMPT_LIMIT`; the conversation is bounded by itself
     (:func:`conversation_part`)."""
-    sets: dict[tuple[str, ...], str] = {}
     lines = [f"Today: {offer.today}" if offer.today else ""]
     if offer.conversation is None:
         lines.append(f"Question: {offer.question}")
@@ -670,37 +697,28 @@ def messages(offer: Offer) -> list[BaseMessage]:
         lines += ["", offer.instructions]
     if offer.anchors:
         lines += ["", "Values named in the question:"]
-        lines += [
-            f'- "{a.phrase}": {a.group_by} = {json.dumps(a.value)}'
-            for a in offer.anchors
-        ]
-    lines += ["", "Metrics, each with its group-by set:"]
+        lines += [_anchor_text(a, offer.group_bys) for a in offer.anchors]
+    lines += ["", "Metrics, each <table>.<metric>:"]
     for metric in offer.metrics:
-        key = tuple(g.name for g in offer.group_bys.get(metric.name, []))
-        label = sets.setdefault(key, f"G{len(sets) + 1}")
-        line = f"- {metric.name} ({label})"
-        if metric.label and metric.label != metric.name:
+        line = f"- {metric.name}"
+        if metric.label and metric.label != metric.field:
             line += f": {metric.label}."
         if metric.description:
             line += f" {_clip(metric.description)}"
+        if metric.group_by:
+            line += f" A query of it must group by {', '.join(metric.group_by)}."
         lines.append(line)
     if not offer.metrics:
         lines.append("(none)")
-    lines += ["", "Group-by sets:"]
-    shown_sets = {}
-    for metric in offer.metrics:
-        key = tuple(g.name for g in offer.group_bys.get(metric.name, []))
-        shown_sets.setdefault(sets[key], offer.group_bys.get(metric.name, []))
-    for label, group_bys in shown_sets.items():
-        lines.append(f"{label}: {group_by_list(group_bys) or '(none)'}")
-    lines += ["", "Group-bys for listings (no metric):"]
-    for group_by in offer.listing[:_LISTING_LIMIT]:
-        line = f"- {_group_by_text(group_by)}"
-        if group_by.label:
-            line += f": {group_by.label}."
-        if group_by.description:
-            line += f" {_clip(group_by.description)}"
-        lines.append(line)
+    lines += [
+        "",
+        "Tables, each with its group-by set: what a query of it can group and "
+        "filter by, and what a listing of it can list:",
+    ]
+    for table, group_bys in list(offer.group_bys.items())[:_LISTING_LIMIT]:
+        lines.append(table_line(table, group_bys, offer.reported_by.get(table)))
+    if not offer.group_bys:
+        lines.append("(none)")
     head = "\n".join(lines).strip()
     if offer.documents:
         # Before the parts dropped first: the answer cites these by number.
@@ -716,7 +734,7 @@ def messages(offer: Offer) -> list[BaseMessage]:
         )
     tables = [text for text in map(_table_text, offer.tables) if text]
     if tables:
-        tail_parts.append("Semantic models and their columns:\n" + "\n".join(tables))
+        tail_parts.append("Datasets and their columns:\n" + "\n".join(tables))
     if offer.terms:
         tail_parts.append(
             "Ontology:\n"
@@ -783,28 +801,44 @@ def _value(text: str | None) -> Any:
         return text
 
 
-def request_of(plan: SemanticPlan) -> QueryRequest:
-    """The query a metric query or a listing asks for."""
+def request_of(plan: SemanticPlan, reported_by: Mapping[str, str]) -> QueryRequest:
+    """The query a metric query or a listing asks for. Its table is the
+    reply's, else the one its metrics are named in; a metric of another
+    table keeps its whole name, which no table has. A time range bounds the
+    date of ``reported_by`` for the table."""
     listing = plan.kind == LISTING
+    metrics = [] if listing else [m.strip() for m in plan.metrics if m.strip()]
+    tables = {name.rpartition(".")[0] for name in metrics if "." in name}
+    table = (plan.table or "").strip() or (tables.pop() if len(tables) == 1 else None)
     time_range = (
-        (plan.time_start or None, plan.time_end or None)
+        TimeRange(
+            reported_by.get(table or "", ""),
+            plan.time_start or None,
+            plan.time_end or None,
+        )
         if (plan.time_start or plan.time_end) and not listing
         else None
     )
     return QueryRequest(
-        metrics=() if listing else tuple(m.strip() for m in plan.metrics if m.strip()),
-        group_by=tuple(g.strip() for g in plan.group_by if g.strip()),
+        table=table,
+        metrics=tuple(dict.fromkeys(own_name(m, table) for m in metrics)),
+        group_by=tuple(
+            dict.fromkeys(
+                own_name(g.strip(), table) for g in plan.group_by if g.strip()
+            )
+        ),
         where=tuple(w.strip() for w in plan.where if w.strip()),
         filters=tuple(
-            (f.group_by.strip(), f.op.strip().upper(), _value(f.value))
+            (own_name(f.group_by.strip(), table), f.op.strip().upper(), _value(f.value))
             for f in plan.filters
         ),
         having=()
         if listing
         else tuple(
-            (h.metric.strip(), h.op.strip(), _value(h.value)) for h in plan.having
+            (own_name(h.metric.strip(), table), h.op.strip(), _value(h.value))
+            for h in plan.having
         ),
-        order_by=tuple(o.strip() for o in plan.order_by if o.strip()),
+        order_by=tuple(own_order(o.strip(), table) for o in plan.order_by if o.strip()),
         limit=plan.limit if plan.limit and plan.limit > 0 else None,
         time_range=time_range,
         apply_group_by=not (listing and plan.every_row),
@@ -828,115 +862,69 @@ def period_asked(reply: SemanticPlan, offer: Offer) -> bool:
     if reply.refers_to is not None and 1 <= reply.refers_to <= len(turns):
         before = turns[reply.refers_to - 1]
         kept = (reply.time_start or None, reply.time_end or None)
-        if before.request is not None and before.request.time_range == kept:
+        bounds = before.request.time_range if before.request is not None else None
+        if bounds is not None and (bounds.start, bounds.end) == kept:
             return True
         texts += [before.question, before.subject]
     quoted = _words(reply.period or "")
     return bool(quoted) and any(f" {quoted} " in f" {_words(t)} " for t in texts)
 
 
-def template_names(where: Sequence[str]) -> list[str]:
-    """The group-bys ``where`` texts name in the template form."""
-    return [name for text in where for name in _TEMPLATE_NAME.findall(text)]
-
-
-#: A group-by's name as a prompt or a reply writes it: entity path segments
-#: joined by ``__``.
-GROUP_BY_NAME = re.compile(r"\b[a-z][a-z0-9_]*(?:__[a-z0-9_]+)+\b")
+#: A group-by's name over a relationship as a prompt or a reply writes it: a
+#: path of more than one step.
+GROUP_BY_NAME = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\b")
 
 
 def same_as(name: str, group_bys: Sequence[GroupBy]) -> str | None:
-    """The one group-by of ``group_bys`` over the dimension ``name`` names
-    through another entity path, as ``city__state_province__state_province_name``
-    is ``state_province__state_province_name`` reached from a customer: the
-    last two segments the same. ``None`` when none is, or several are."""
-    tail = name.split("__")[-2:]
+    """The one group-by of ``group_bys`` over the field ``name`` names
+    through another relationship path, as ``city.state_province.name`` is
+    ``state_province.name`` reached from a customer: the last two steps the
+    same. ``None`` when none is, or several are."""
+    path, _ = split_grain(name)
+    tail = path.split(PATH)[-2:]
     if len(tail) < 2:
         return None
     found = {
         group_by.name
         for group_by in group_bys
-        if group_by.name != name and group_by.name.split("__")[-2:] == tail
+        if group_by.name != path and group_by.name.split(PATH)[-2:] == tail
     }
     return found.pop() if len(found) == 1 else None
 
 
-def named_by(
-    grouped: Sequence[str], sets: Sequence[Sequence[GroupBy]]
-) -> dict[str, list[str]]:
-    """Each entity of ``grouped`` to the categorical dimensions of it that
-    every group-by set of ``sets`` offers, as ``city__state_province`` to
-    ``city__state_province__state_province_name``. Without an entity that
-    has none, or one ``grouped`` already has a dimension of: its rows then
-    read as more than ids."""
-    if not sets:
-        return {}
-    common = set.intersection(*({g.name for g in group_bys} for group_bys in sets))
-    found: dict[str, list[str]] = {}
-    for group_by in sets[0]:
-        if group_by.type != "ENTITY" or group_by.name not in grouped:
-            continue
-        prefix = f"{group_by.name}__"
-        dimensions = [
-            g.name
-            for g in sets[0]
-            if g.type == "CATEGORICAL"
-            and g.name in common
-            and g.name.startswith(prefix)
-            and "__" not in g.name[len(prefix) :]
-        ]
-        if dimensions and not set(dimensions) & set(grouped):
-            found[group_by.name] = dimensions
-    return found
-
-
-def refused_names(
-    request: QueryRequest,
-    group_bys: Mapping[str, Sequence[GroupBy]],
-    listing: Sequence[GroupBy],
-) -> str | None:
-    """Why ``request`` names something the served build does not offer it,
-    or ``None``. ``group_bys`` are the group-bys of each metric the gateway
-    lists, ``listing`` what a query without metrics can list."""
-    for name, op, _ in (*request.filters, *request.having):
-        if op.upper() not in OPERATORS:
-            return f"{op!r} is not a filter operator"
+def refused_names(request: QueryRequest, catalog: Catalog) -> str | None:
+    """Why ``request`` is no statement of ``catalog``, the served build's,
+    worded to end a sentence; ``None`` when it is one
+    (:func:`~auto_ontology.hopsworks.semantic_sql.statement`). A group-by its
+    table does not offer is told the one that reads the same field through
+    another path, when there is one."""
     if not request.metrics and not request.group_by:
         return "a query without metrics needs at least one group-by"
-    unknown = [m for m in request.metrics if m not in group_bys]
-    if unknown:
-        return f"the semantic project has no metric {', '.join(unknown)}"
-    for name in [*request.names(), *template_names(request.where)]:
-        if request.metrics:
-            refusing = [
-                metric
-                for metric in request.metrics
-                if not any(g.accepts(name) for g in group_bys[metric])
-            ]
-            if refusing:
-                told = f"{', '.join(refusing)} cannot be grouped or filtered by {name}"
-                instead = {same_as(name, group_bys[metric]) for metric in refusing}
-                if len(instead) == 1 and None not in instead:
-                    told += f"; it can by {instead.pop()}, the same dimension"
-                return told
-        elif not any(g.accepts(name) for g in listing):
-            return f"{name} is not a group-by a query without metrics can list"
-    sortable = {*request.metrics, *request.group_by}
-    unsorted = [n for n in request.order_by if n.lstrip("-") not in sortable]
-    if unsorted:
-        return f"it orders by {', '.join(unsorted)}, which it does not select"
-    for metric, _, _ in request.having:
-        if metric not in request.metrics:
-            return f"having names {metric}, which the query does not select"
-    if request.time_range is not None:
-        timeless = [
-            metric
-            for metric in request.metrics
-            if not any(g.name == "metric_time" for g in group_bys[metric])
-        ]
-        if timeless or not request.metrics:
-            return (
-                f"{', '.join(timeless) or 'a query without metrics'} has no "
-                "metric_time, so it takes no time range"
-            )
+    stray = [m for m in request.metrics if PATH in m]
+    if stray:
+        return (
+            f"{', '.join(stray)} {'is' if len(stray) == 1 else 'are'} not of "
+            f"{request.table or 'one table'}: a query reads the metrics of one table"
+        )
+    if request.time_range is not None and request.time_range.field == "":
+        return (
+            f"{request.table} is reported by no date, so it takes no time range: "
+            "filter one of its dates instead"
+        )
+    try:
+        statement(request, catalog)
+    except Unrendered as refused:
+        told = str(refused)
+        offered = catalog.group_bys(request.table)
+        names = {g.name for g in offered}
+        hints = []
+        for name in request.names():
+            if split_grain(name)[0] in names:
+                continue
+            other = same_as(name, offered)
+            if other is not None:
+                hints.append(f"{name} is {other}")
+        if hints:
+            told += f"; through another path {', '.join(hints)}, the same field"
+        return told
     return None

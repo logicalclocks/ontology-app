@@ -14,10 +14,12 @@ vi.mock('./ChatView', () => ({
 	),
 }));
 
-const served = (enabled: boolean) =>
-	vi
+const served = (enabled: boolean) => {
+	vi.spyOn(agentChatApi, 'keepTurn').mockResolvedValue({});
+	return vi
 		.spyOn(agentChatApi, 'status')
 		.mockResolvedValue({ enabled, page: enabled ? 'agent-chat/' : null });
+};
 
 afterEach(() => {
 	cleanup();
@@ -32,6 +34,7 @@ describe('the Chat page', () => {
 		const frame = await screen.findByTitle('Chat with the ontology agent');
 		expect(frame.getAttribute('src')).toBe('agent-chat/');
 		expect(screen.queryByTestId('own-chat')).toBeNull();
+		expect(agentChatApi.keepTurn).toHaveBeenCalledTimes(1);
 	});
 
 	it('hands a question from the search panel to it', async () => {
@@ -57,6 +60,8 @@ describe('the Chat page', () => {
 		renderWithMe(<ChatPage />, EDITOR, '/chat');
 
 		await waitFor(() => expect(screen.getByTestId('own-chat').textContent).toBe('own chat'));
+		// The app's own chat sends the member's token with each question itself.
+		expect(agentChatApi.keepTurn).not.toHaveBeenCalled();
 	});
 
 	it("is the app's own chat when the app cannot say", async () => {

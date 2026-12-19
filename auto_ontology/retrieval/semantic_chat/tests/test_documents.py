@@ -52,6 +52,7 @@ from auto_ontology.retrieval.semantic_chat.documents import (
 )
 from auto_ontology.retrieval.semantic_chat.plan import DocumentPlan, SemanticPlan
 from auto_ontology.retrieval.semantic_chat.tests.support import (
+    TOKEN,
     FakeAsk,
     chat,
     draft,
@@ -65,8 +66,8 @@ from auto_ontology.server.chat.sources import build_sources
 from auto_ontology.server.models import AnswerSources
 
 PROJECT = 119
-DELIVERED = "{{ Dimension('order__status') }} = 'Delivered'"
-REVENUE = meaning({"revenue": ["total_line_amount"]})
+DELIVERED = "sales_orders.status = 'Delivered'"
+REVENUE = meaning({"revenue": ["sales_order_lines.revenue"]})
 
 
 @dataclass
@@ -438,7 +439,7 @@ def test_a_system_without_documents_reads_none_and_is_planned_as_before(
     assert documents.configured() is None
 
     fake, _ = wwi_system()
-    ask = DocumentAsk([reply(metrics=["order_count"])])
+    ask = DocumentAsk([reply(metrics=["sales_orders.order_count"])])
     events(chat(fake, ask), "How many orders were placed?")
     assert ask.schemas == [SemanticPlan]
     assert "Passages" not in ask.prompt() and "document:" not in ask.system()
@@ -461,7 +462,7 @@ def test_documents_that_offer_nothing_change_neither_the_plan_nor_the_cost() -> 
         cited_passages=lambda ids: set(),
     )
     fake, _ = wwi_system()
-    ask = DocumentAsk([reply(metrics=["order_count"])])
+    ask = DocumentAsk([reply(metrics=["sales_orders.order_count"])])
     found = events(
         chat(
             fake,
@@ -550,14 +551,16 @@ def test_the_values_the_data_holds_are_a_listing_though_a_document_lists_them(
     them: the plan is told that a question for them is a listing, since the
     data is the system of record and the documents describe it."""
     fake, world = system
-    ask = DocumentAsk([plan_reply("listing", group_by=["order__status"])])
+    ask = DocumentAsk(
+        [plan_reply("listing", table="sales_orders", group_by=["status"])]
+    )
 
     found = events(
         chat(fake, ask, documents=retriever(world)),
         "Which statuses do the sales orders have?",
     )
 
-    assert "Nor is a question for the values a group-by for listings holds" in (
+    assert "Nor is a question for the values a group-by of a table holds" in (
         ask.system()
     )
     assert "the data is the system of record" in ask.system()
@@ -964,7 +967,7 @@ def test_a_cited_sentence_is_quoted_in_its_documents_language(
     question, says, sentence, shown = LANGUAGES[direction]
     number = int(sentence.split(".")[0])
     fake, _ = wwi_system()
-    fake.rows = lambda request: [{"total_line_amount": 1200}]
+    fake.rows = lambda statement: [{"revenue": 1200}]
     told = stated(says, [number], sentences=[sentence])
     data = stated("1200.", source="data")
     replies = {
@@ -1024,7 +1027,10 @@ def test_a_link_opens_the_file_at_its_page_with_each_part_encoded() -> None:
 
 def _revenue_reply(**fields: Any) -> DocumentPlan:
     return plan_reply(
-        "metric_query", metrics=["total_line_amount"], where=[DELIVERED], **fields
+        "metric_query",
+        metrics=["sales_order_lines.revenue"],
+        where=[DELIVERED],
+        **fields,
     )
 
 
@@ -1041,7 +1047,7 @@ def offered_items(prompt: str) -> list[tuple[str, str, str, list[int]]]:
 
 def test_a_query_with_documents_is_answered_once_with_both(system) -> None:
     fake, world = system
-    fake.rows = lambda request: [{"total_line_amount": 1200}]
+    fake.rows = lambda statement: [{"revenue": 1200}]
     chosen: dict[str, Any] = {}
 
     def plans(prompt: str) -> DocumentPlan:
@@ -1084,9 +1090,31 @@ def test_a_query_with_documents_is_answered_once_with_both(system) -> None:
     assert "Rows (1 of 1" in str(cite.asked[0][1].content)
 
 
+def test_a_query_with_documents_tells_its_writer_of_a_cut_result(system) -> None:
+    fake, world = system
+    fake.rows = lambda statement: [{"revenue": 1200}, {"revenue": 900}]
+    fake.answered = {"truncated": True}
+    merged = CitedAnswer(statements=[stated("Some brought in 1,200.", source="data")])
+    cite = FakeCite([lambda prompt: merged] * (REPAIRS + 1))
+    ask = DocumentAsk([_revenue_reply(with_documents=True)])
+
+    answer = result(
+        events(
+            chat(fake, ask, search=REVENUE, documents=retriever(world), cite=cite),
+            "What is the revenue of delivered orders?",
+        )
+    )
+
+    data = str(cite.asked[0][1].content)
+    assert "Rows (the first 2 of more than 2 rows, the first " in data
+    assert "The query has more rows than these." in data
+    record = answer["semantic_query"]
+    assert (record["truncated"], record["cut"]) == (True, True)
+
+
 def test_a_merged_answer_is_repaired_then_given_without_the_documents(system) -> None:
     fake, world = system
-    fake.rows = lambda request: [{"total_line_amount": 1200}]
+    fake.rows = lambda statement: [{"revenue": 1200}]
     question = "What is the revenue of delivered orders?"
     wrong = CitedAnswer(statements=[stated("Revenue is 1,200.", source="data"),
                                     stated("Cancelled ones are not.", [99])])  # fmt: skip
@@ -1102,7 +1130,7 @@ def test_a_merged_answer_is_repaired_then_given_without_the_documents(system) ->
 
     assert len(cite.asked) == REPAIRS + 1
     assert "citations do not check out" in str(cite.asked[1][-1].content)
-    assert answer["response"] == "total_line_amount: 1200."
+    assert answer["response"] == "revenue: 1200."
     assert answer["semantic_query"]["documents_left_out"].startswith(
         "statement 2 cites [99]"
     )
@@ -1111,25 +1139,25 @@ def test_a_merged_answer_is_repaired_then_given_without_the_documents(system) ->
 
 BACKORDERS = "How many backorders are there, and what is a backorder?"
 NO_DIMENSION_WHY = (
-    "No dimension or join of the semantic project answers this, and a drafted "
+    "No field or relationship of the semantic project answers this, and a drafted "
     "metric cannot add one: the stock of a product. Compile or a person in "
     "Hopsworks has to add it."
 )
 NO_METRIC_WHY = (
     "No metric of the semantic project measures this, and none could be "
-    "drafted from the semantic models shown."
+    "drafted from the datasets shown."
 )
 DRAFT_WHY = (
     "No metric could be drafted for this question: 'sales_backorders' is not a "
-    "semantic model shown."
+    "dataset shown."
 )
 
 
 def _backorders_drafted(**fields: Any) -> DocumentPlan:
     return plan_reply(
         "no_metric_fits",
-        metrics=["backorder_count"],
-        draft=draft(name="backorder_count", semantic_model="sales_backorders"),
+        metrics=["sales_backorders.backorder_count"],
+        draft=draft(name="backorder_count", dataset="sales_backorders"),
         **fields,
     )
 
@@ -1247,7 +1275,7 @@ def test_a_documents_part_that_does_not_check_out_leaves_the_refusal_alone(
 
 def test_a_query_without_documents_in_its_answer_writes_nothing_more(system) -> None:
     fake, world = system
-    fake.rows = lambda request: [{"total_line_amount": 1200}]
+    fake.rows = lambda statement: [{"revenue": 1200}]
     cite = FakeCite([])
     ask = DocumentAsk([_revenue_reply()])
 
@@ -1259,7 +1287,7 @@ def test_a_query_without_documents_in_its_answer_writes_nothing_more(system) -> 
     )
 
     assert cite.asked == []
-    assert answer["response"] == "total_line_amount: 1200."
+    assert answer["response"] == "revenue: 1200."
     assert answer["semantic_query"]["with_documents"] is False
 
 
@@ -1283,29 +1311,30 @@ def test_a_documents_half_takes_nothing_from_what_the_data_half_is_offered(
     system, language: str
 ) -> None:
     """With a documents half, what the plan is offered of the data does not
-    shrink: for the wwi state question customer_count keeps its group-by
-    set as the gateway lists it, with the state name through the customer's
-    city, and the listing keeps every group-by it had."""
+    shrink: for the wwi state question the customers keep their group-by set
+    as the catalog gives it, with the state name through the customer's
+    city, and every table offered stays offered."""
     fake, world = system
     search = meaning(
         {
-            "customer": ["customer_count"],
-            "kund": ["customer_count"],
-            "order": ["order_count", "sales_orders_order_count"],
+            "customer": ["sales_customers.customer_count"],
+            "kund": ["sales_customers.customer_count"],
+            "order": ["sales_orders.order_count"],
         }
     )
     made = chat(fake, DocumentAsk([]), search=search, documents=retriever(world))
     data, merged = (
-        made._gather(Question(question=question)).offer for question in HALVES[language]
+        made._gather(Question(question=question, member_token=TOKEN)).offer
+        for question in HALVES[language]
     )
 
     assert merged.documents and data.documents
-    assert "customer_count" in {m.name for m in data.metrics}
-    assert "customer_count" in {m.name for m in merged.metrics}
-    states = [g.name for g in merged.group_bys["customer_count"]]
-    assert states == [g.name for g in data.group_bys["customer_count"]]
-    assert "city__state_province__state_province_name" in states
-    assert {g.name for g in data.listing} <= {g.name for g in merged.listing}
+    assert "sales_customers.customer_count" in {m.name for m in data.metrics}
+    assert "sales_customers.customer_count" in {m.name for m in merged.metrics}
+    states = [g.name for g in merged.group_bys["sales_customers"]]
+    assert states == [g.name for g in data.group_bys["sales_customers"]]
+    assert "city.state_province.name" in states
+    assert set(data.group_bys) <= set(merged.group_bys)
 
 
 # endregion
@@ -1323,20 +1352,21 @@ def _count(metric: str, counts: str, **fields: Any) -> DocumentPlan:
     [
         (
             "How many backorders are there?",
-            _count("order_line_count", "Backorder"),
-            "order_line_count counts every Order Line, and Backorder is a kind of "
-            "Order Line: filter it to Backorder, or answer no_metric_fits",
+            _count("sales_order_lines.order_line_count", "Backorder"),
+            "sales_order_lines.order_line_count counts every Order Line, and "
+            "Backorder is a kind of Order Line: filter it to Backorder, or answer no_metric_fits",
         ),
         (
             "How many credit notes were issued?",
-            _count("sales_orders_order_count", "credit notes"),
-            "sales_orders_order_count counts Sales Order (semantic model "
+            _count("sales_orders.order_count", "credit notes"),
+            "sales_orders.order_count counts Sales Order (dataset "
             "sales_orders), not credit notes: a count of credit notes is a metric",
         ),
         (
             "How many returns were registered?",
-            _count("order_count", "return"),
-            "order_count counts Sales Order (semantic model sales_orders), not return",
+            _count("sales_orders.order_count", "return"),
+            "sales_orders.order_count counts Sales Order (dataset sales_orders), "
+            "not return",
         ),
     ],
     ids=["a kind without its filter", "another Term", "no Term"],
@@ -1346,9 +1376,9 @@ def test_a_count_of_another_thing_is_refused_and_no_figure_given(
 ) -> None:
     """The real-model check: "How many backorders are there?" was answered
     with the count of sales orders. A count metric counts the rows of its
-    semantic model, the Terms its table represents."""
+    dataset, the Terms its table represents."""
     fake, world = system
-    fake.rows = lambda request: [{"n": 7}]
+    fake.rows = lambda statement: [{"n": 7}]
     ask = DocumentAsk([reply, NO_COUNT])
 
     answer = result(events(chat(fake, ask, documents=retriever(world)), question))
@@ -1375,7 +1405,7 @@ def test_a_count_of_a_narrower_term_is_refused(system) -> None:
     from auto_ontology.documents.writes import DocumentInfo, build
 
     fake, world = system
-    fake.rows = lambda request: [{"n": 7}]
+    fake.rows = lambda statement: [{"n": 7}]
     path = "Resources/wwi/kinds.md"
     statement = "A corporate customer is a kind of customer."
     graph.write_document(
@@ -1403,7 +1433,9 @@ def test_a_count_of_a_narrower_term_is_refused(system) -> None:
         ),
         EXTRACTION_VERSION,
     )
-    ask = DocumentAsk([_count("customer_count", "Corporate customer"), NO_COUNT])
+    ask = DocumentAsk(
+        [_count("sales_customers.customer_count", "Corporate customer"), NO_COUNT]
+    )
 
     result(
         events(
@@ -1413,7 +1445,7 @@ def test_a_count_of_a_narrower_term_is_refused(system) -> None:
     )
 
     assert str(ask.asked[1][-1].content).startswith(
-        "The semantic layer refused that: customer_count counts every Customer, "
+        "The semantic layer refused that: sales_customers.customer_count counts every Customer, "
         "and Corporate customer is a kind"
     )
 
@@ -1422,7 +1454,7 @@ def test_a_count_no_metric_answers_gets_what_the_documents_state_of_it(
     system,
 ) -> None:
     fake, world = system
-    fake.rows = lambda request: [{"n": 7}]
+    fake.rows = lambda statement: [{"n": 7}]
 
     def writes(prompt: str) -> CitedAnswer:
         defined = number_of(prompt, "An order line that waits for stock.")
@@ -1433,7 +1465,9 @@ def test_a_count_no_metric_answers_gets_what_the_documents_state_of_it(
             ]
         )
 
-    ask = DocumentAsk([_count("order_line_count", "Backorder"), NO_COUNT])
+    ask = DocumentAsk(
+        [_count("sales_order_lines.order_line_count", "Backorder"), NO_COUNT]
+    )
     answer = result(
         events(
             chat(fake, ask, documents=retriever(world), cite=FakeCite([writes])),
@@ -1453,25 +1487,28 @@ def test_a_count_no_metric_answers_gets_what_the_documents_state_of_it(
 @pytest.mark.parametrize(
     ("question", "reply"),
     [
-        ("How many customers are there?", _count("customer_count", "Customer")),
-        ("How many orders are there?", _count("order_count", "orders")),
+        (
+            "How many customers are there?",
+            _count("sales_customers.customer_count", "Customer"),
+        ),
+        ("How many orders are there?", _count("sales_orders.order_count", "orders")),
         (
             "How many orders have status Delivered?",
             _count(
-                "sales_orders_order_count",
+                "sales_orders.order_count",
                 "Sales Order",
-                filters=[("order__status", "=", '"Delivered"')],
+                filters=[("status", "=", '"Delivered"')],
             ),
         ),
         (
             "How many corporate customers are there?",
             _count(
-                "customer_count",
+                "sales_customers.customer_count",
                 "Corporate customer",
-                filters=[("customer__customer_category", "=", '"Corporate"')],
+                filters=[("category", "=", '"Corporate"')],
             ),
         ),
-        ("How many orders are there?", _count("order_count", None)),
+        ("How many orders are there?", _count("sales_orders.order_count", None)),
     ],
     ids=["its Term", "its head word", "with a filter", "a kind, filtered", "unsaid"],
 )
@@ -1479,7 +1516,7 @@ def test_a_count_of_the_thing_a_metric_counts_is_answered(
     system, question: str, reply: DocumentPlan
 ) -> None:
     fake, world = system
-    fake.rows = lambda request: [{"n": 7}]
+    fake.rows = lambda statement: [{"n": 7}]
     ask = DocumentAsk([reply])
 
     answer = result(events(chat(fake, ask, documents=retriever(world)), question))
@@ -1493,18 +1530,17 @@ def test_a_drafted_count_of_another_thing_is_refused(system) -> None:
     fake, world = system
     drafted = plan_reply(
         "no_metric_fits",
-        metrics=["pick_list_count"],
+        metrics=["sales_order_lines.pick_list_count"],
         counts="Pick list",
         draft=draft(
             name="pick_list_count",
-            semantic_model="sales_order_lines",
-            agg="count",
-            expr="product_id",
+            dataset="sales_order_lines",
+            expr="COUNT(product_id)",
         ),
     )
     ask = DocumentAsk([drafted, NO_COUNT])
 
-    lines = meaning({"pick list": ["order_line_count"]})
+    lines = meaning({"pick list": ["sales_order_lines.order_line_count"]})
     answer = result(
         events(
             chat(fake, ask, search=lines, documents=retriever(world)),
@@ -1513,13 +1549,13 @@ def test_a_drafted_count_of_another_thing_is_refused(system) -> None:
         )
     )
 
-    assert "pick_list_count counts Order Line (semantic model sales_order_lines), " in (
+    assert "pick_list_count counts Order Line (dataset sales_order_lines), not" in (
         str(ask.asked[1][-1].content)
     )
     assert answer["semantic_query"]["kind"] == "refused"
     assert answer["response"].startswith(
-        "No metric could be drafted for this question: pick_list_count counts "
-        "Order Line"
+        "No metric could be drafted for this question: "
+        "sales_order_lines.pick_list_count counts Order Line"
     )
 
 
@@ -1534,18 +1570,17 @@ def test_a_drafted_count_equal_to_a_listed_metric_of_another_thing_is_refused_as
     fake, world = system
     drafted = plan_reply(
         "no_metric_fits",
-        metrics=["returns_count"],
+        metrics=["sales_orders.returns_count"],
         counts="Return",
         draft=draft(
             name="returns_count",
-            semantic_model="sales_orders",
-            agg="count",
-            expr="order_id",
+            dataset="sales_orders",
+            expr="COUNT(DISTINCT order_id)",
         ),
     )
     ask = DocumentAsk([drafted, NO_COUNT])
 
-    orders = meaning({"returns": ["sales_orders_order_count"]})
+    orders = meaning({"returns": ["sales_orders.order_count"]})
     answer = result(
         events(
             chat(fake, ask, search=orders, documents=retriever(world)),
@@ -1555,14 +1590,13 @@ def test_a_drafted_count_equal_to_a_listed_metric_of_another_thing_is_refused_as
     )
 
     repair = str(ask.asked[1][-1].content)
-    miscount = (
-        "returns_count counts Sales Order (semantic model sales_orders), not Return"
-    )
+    miscount = "returns_count counts Sales Order (dataset sales_orders), not Return"
     assert miscount in repair
     assert "computes this already" not in repair
     assert answer["semantic_query"]["kind"] == "refused"
     assert answer["response"].startswith(
-        "No metric could be drafted for this question: returns_count counts Sales Order"
+        "No metric could be drafted for this question: sales_orders.returns_count "
+        "counts Sales Order"
     )
     assert "computes this already" not in answer["response"]
     assert not [c for c in fake.calls if c[0] == "validate"]
@@ -1571,37 +1605,31 @@ def test_a_drafted_count_equal_to_a_listed_metric_of_another_thing_is_refused_as
 def test_a_count_no_metric_counts_ends_with_the_last_replys_reason(system) -> None:
     """A count that no metric counts ends with the last reply's reason: for
     "How many backorders are there?" a draft of the count of order lines,
-    then the same count with a filter by a dimension the layer does not
-    serve, is not refused as a listed metric to query "with the question's
+    then the same count of those a column no order line has selects, is not
+    refused as a listed metric to query "with the question's
     filters", and the answer says that no column tells which lines wait for
     stock."""
     fake, world = system
 
-    def drafting(**more: Any) -> DocumentPlan:
+    def drafting(expr: str) -> DocumentPlan:
         return plan_reply(
             "no_metric_fits",
-            metrics=["backorder_count"],
+            metrics=["sales_order_lines.backorder_count"],
             counts="Backorder",
-            draft=draft(
-                name="backorder_count",
-                semantic_model="sales_order_lines",
-                agg="count_distinct",
-                expr="order_line_id",
-                **more,
-            ),
+            draft=draft(name="backorder_count", dataset="sales_order_lines", expr=expr),
         )
 
     found = "No column of the order lines says which of them wait for stock."
     ask = DocumentAsk(
         [
-            drafting(),
-            drafting(filter="{{ Dimension('order_line__is_backorder') }} = true"),
-            _count("order_line_count", "Backorder"),
+            drafting("COUNT(DISTINCT order_line_id)"),
+            drafting("COUNT(DISTINCT order_line_id) FILTER (WHERE is_backorder)"),
+            _count("sales_order_lines.order_line_count", "Backorder"),
             plan_reply("no_metric_fits", explanation=found),
         ]
     )
 
-    lines = meaning({"backorder": ["order_line_count"]})
+    lines = meaning({"backorder": ["sales_order_lines.order_line_count"]})
     answer = result(
         events(
             chat(fake, ask, search=lines, documents=retriever(world)),
@@ -1612,9 +1640,7 @@ def test_a_count_no_metric_counts_ends_with_the_last_replys_reason(system) -> No
 
     assert "is a kind of Order Line" in str(ask.asked[1][-1].content)
     repair = str(ask.asked[2][-1].content)
-    assert "order_line__is_backorder, which the semantic layer does not serve" in (
-        repair
-    )
+    assert "it reads is_backorder, which sales_order_lines does not have" in repair
     assert "computes this already" not in repair
     assert answer["semantic_query"]["kind"] == "refused"
     assert (
@@ -1626,24 +1652,22 @@ def test_a_count_no_metric_counts_ends_with_the_last_replys_reason(system) -> No
 def test_a_count_that_ends_on_a_refused_query_says_what_the_check_found(system) -> None:
     """A count that ends on a refused query says what the count check
     found, without the repair's instruction: for "How many backorders are
-    there?" a query of the count of order lines, a draft of it with a filter
-    the layer serves and the same query again end with "order_line_count
-    counts every Order Line, and Backorder is a kind of Order Line"."""
+    there?" a query of the count of order lines, a draft of it over a subset
+    of them and the same query again end with "order_line_count counts every
+    Order Line, and Backorder is a kind of Order Line"."""
     fake, world = system
     drafted = plan_reply(
         "no_metric_fits",
-        metrics=["backorder_count"],
+        metrics=["sales_order_lines.backorder_count"],
         counts="Backorder",
         draft=draft(
             name="backorder_count",
-            semantic_model="sales_order_lines",
-            agg="count_distinct",
-            expr="order_line_id",
-            filter="{{ Dimension('order_line__quantity') }} > 0",
+            dataset="sales_order_lines",
+            expr="COUNT(DISTINCT CASE WHEN quantity > 0 THEN order_line_id END)",
         ),
     )
-    query = _count("order_line_count", "Backorder")
-    lines = meaning({"backorder": ["order_line_count"]})
+    query = _count("sales_order_lines.order_line_count", "Backorder")
+    lines = meaning({"backorder": ["sales_order_lines.order_line_count"]})
 
     def asked(*replies: DocumentPlan) -> tuple[DocumentAsk, dict[str, Any]]:
         ask = DocumentAsk(list(replies))
@@ -1659,8 +1683,8 @@ def test_a_count_that_ends_on_a_refused_query_says_what_the_check_found(system) 
     ask, answer = asked(query, drafted, query, query)
 
     found = (
-        "order_line_count counts every Order Line, and Backorder is a kind of "
-        "Order Line"
+        "sales_order_lines.order_line_count counts every Order Line, and "
+        "Backorder is a kind of Order Line"
     )
     assert f"{found}: filter it to Backorder" in str(ask.asked[1][-1].content)
     assert "computes this already: query it" in str(ask.asked[2][-1].content)
@@ -1675,8 +1699,8 @@ def test_a_count_that_ends_on_a_refused_query_says_what_the_check_found(system) 
 
     assert answer["response"] == (
         "No metric could be drafted for this question: the draft repeats the "
-        "listed metric order_line_count, which does not answer the question by "
-        "itself."
+        "listed metric sales_order_lines.order_line_count, which does not answer "
+        "the question by itself."
     )
 
 

@@ -2,19 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Whether the agent's chat is served: the link the app keeps, and the chat
-app Hopsworks has for the agent."""
+app Hopsworks has for the agent; and the member tokens it keeps for the
+agent's questions."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from auto_ontology.agent import link
-from auto_ontology.server.agent_chat import router, service
+from auto_ontology.hopsworks import identity
+from auto_ontology.server import authz, graph_binding
+from auto_ontology.server.agent_chat import router, service, turns
+from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 
 @pytest.fixture
@@ -115,3 +120,58 @@ def test_a_hopsworks_that_does_not_answer_leaves_the_apps_own_chat(
     monkeypatch.setattr(service, "_lookup", down)
 
     assert client.get("/api/agent-chat").json() == {"enabled": False, "page": None}
+
+
+# -- the member's token for the agent's questions ------------------------------------
+
+
+@pytest.fixture
+def members(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """The app behind the proxy's signatures, with its route permissions."""
+    monkeypatch.setenv(identity.KEY_ENV, KEY)
+    monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
+    roles = {"ann": "editor", "olle": "reader"}
+    monkeypatch.setattr(identity.member_roles, "role", roles.get)
+    app = FastAPI(dependencies=[Depends(authz.authorize)])
+    app.add_middleware(authz.IdentityMiddleware)
+    app.include_router(router.router, prefix="/api")
+    turns.forget()
+    yield TestClient(app)
+    turns.forget()
+
+
+def _keep(
+    client: TestClient, user: str, token: str | None, body: dict[str, str] | None = None
+) -> Any:
+    headers = _signed(user) | ({authz.TOKEN_HEADER: token} if token else {})
+    return client.post("/api/agent-chat/turn", json=body or {}, headers=headers)
+
+
+def test_the_chat_page_has_the_callers_token_kept(members: TestClient) -> None:
+    kept = _keep(members, "ann", "t-1")
+
+    assert kept.status_code == 200, kept.text
+    assert kept.json() == {"seconds": turns.KEEP_SECONDS}
+    assert turns.token("ann", "any-conversation") == "t-1"
+
+    _keep(members, "ann", "t-c1", {"conversation_id": "c1"})
+    assert turns.token("ann", "c1") == "t-c1"
+    assert turns.token("ann", "c2") == "t-1"
+
+
+def test_without_a_token_nothing_is_kept(members: TestClient) -> None:
+    refused = _keep(members, "ann", None)
+    assert refused.status_code == 401
+    assert "no member token" in refused.json()["detail"]
+    assert turns.token("ann") is None
+
+
+def test_a_member_who_may_not_chat_keeps_none(members: TestClient) -> None:
+    assert _keep(members, "olle", "t-1").status_code == 403
+    assert turns.token("olle") is None
+
+
+def test_the_route_is_in_both_route_tables() -> None:
+    route = "POST /api/agent-chat/turn"
+    assert authz.route_permissions()[route] == {"chat:use"}
+    assert graph_binding.route_graph()[route] == graph_binding.NONE

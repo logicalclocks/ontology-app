@@ -235,6 +235,9 @@
   "POST /api/acronyms": [
     "acronym:create"
   ],
+  "POST /api/agent-chat/turn": [
+    "chat:use"
+  ],
   "POST /api/chat/cancel": [
     "conversation:write"
   ],

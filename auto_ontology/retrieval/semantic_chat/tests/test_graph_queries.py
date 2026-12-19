@@ -82,7 +82,7 @@ def test_a_count_is_one_row_of_what_the_views_show() -> None:
         "Document": 5,
         "Table": 7,
         "Column": 34,
-        "Metric": 31,
+        "Metric": 10,
         "Database": 1,
     }.items():
         answer = run(query="count", type=label)

@@ -39,7 +39,7 @@ dependencies = [
     # at its own pins, and uvicorn uses them where they are installed.
     # dlthub-ingestion-pipeline pins uvicorn[standard]==0.40.0.
     "uvicorn>=0.40.0",
-    "sqlglot>=30.17.0",
+    "sqlglot>=30.38.0",
     # The document reader (auto_ontology/documents). None is in the images, so
     # the app's pins are what python-agent-pipeline installs with the app;
     # pypdf at its newest for the limits it puts on hostile files.

@@ -23,6 +23,9 @@ from auto_ontology.store.context import GraphNotBoundError, Refusals
 from auto_ontology.store.testing import AppGraph
 
 
+TOKEN = "token-of-meb10000"
+
+
 class _FakeQueue:
     """Queue stub: yields queued messages, then ends the loop like a closed pipe."""
 
@@ -77,6 +80,7 @@ def _run_loop(
     events: Callable[[], Iterator[dict[str, Any]]] = lambda: iter(()),
     custom_prompts: str = "",
     history: list[dict[str, Any]] | None = None,
+    question: str = "q",
 ) -> Any:
     """Drive one ASK through ``_worker_loop`` and return the question the
     chat was handed, ``None`` when it was not asked.
@@ -121,7 +125,7 @@ def _run_loop(
         [
             (
                 worker_module._MSG_ASK,
-                ("q", history, evidence, "meb10000", "c0nversation"),
+                (question, history, evidence, "meb10000", "c0nversation", TOKEN),
             )
         ]
     )
@@ -140,6 +144,41 @@ def test_the_worker_hands_the_chat_the_question_and_who_asked_where(
         "",
     )
     assert (asked.asker, asked.conversation_id) == ("meb10000", "c0nversation")
+    assert asked.member_token == TOKEN
+    assert TOKEN not in repr(asked), "a log line of the question does not hold it"
+
+
+def test_a_starting_question_is_run_with_its_askers_token(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    query = {"question": "How many orders?", "table": "orders", "metrics": ["n"]}
+    monkeypatch.setattr(
+        "auto_ontology.dal.custom_analyses.list_suggestions",
+        lambda: [{"state": "suggested", "name": "n", "structured_query": query}],
+    )
+    ran: list[tuple[Any, ...]] = []
+
+    def starting(_: Any, question: str, query: Any, **who: Any) -> Iterator[Any]:
+        ran.append((question, query, who))
+        return iter(())
+
+    monkeypatch.setattr(_Chat, "starting", starting, raising=False)
+
+    assert _run_loop(monkeypatch, question="how many orders") is None
+    assert ran == [("how many orders", query, {"token": TOKEN})]
+
+
+def test_a_submitted_question_carries_the_token_of_its_asker_alone() -> None:
+    worker = _fake_worker(_FakeProc(alive=True))
+
+    worker.submit("first", user_id="ann", member_token="t-ann")
+    worker.submit("second", user_id="bob")
+
+    asked = [payload for _, payload in worker._in_q.puts]
+    assert [(a[0], a[3], a[-1]) for a in asked] == [
+        ("first", "ann", "t-ann"),
+        ("second", "bob", None),
+    ]
 
 
 def test_the_worker_hands_the_chat_the_conversation(monkeypatch: MonkeyPatch) -> None:

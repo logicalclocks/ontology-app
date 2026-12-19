@@ -8,15 +8,22 @@ import type { AnalysisState, SuggestionPublication } from '@/enums/analysis';
 export type StructuredQuery = {
 	/** The catalog database it was asked of. */
 	database: string;
-	/** Its saved query in that database's semantic project. */
+	/** The name of its saved query in that database's semantic project, which holds it once certified. */
 	name: string;
 	question: string;
+	/** The one table the query reads, a dataset or a constellation. */
+	table: string | null;
+	/** Metrics of `table`, by their name in it. */
 	metrics: string[];
+	/** Fields of `table`, as `SemanticRequest.group_by` names them. */
 	group_by: string[];
+	/** SQL conditions over `group_by` names. */
 	where: string[];
 	/** A leading `-` sorts descending. */
 	order_by: string[];
 	limit: number | null;
+	/** The query as MetricFlow SQL; null when it was stored without one. */
+	sql: string | null;
 	why: string | null;
 	/** `model` or `query_history`. */
 	source: string;

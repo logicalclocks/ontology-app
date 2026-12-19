@@ -90,7 +90,7 @@ from auto_ontology.dal.terms import semantic_layer_calculated
 from auto_ontology.dal.types import utcnow
 from auto_ontology.retrieval.visualization import analyze_and_visualize
 from auto_ontology.server import capacity
-from auto_ontology.server.authz import current_caller, has_permission
+from auto_ontology.server.authz import current_caller, has_permission, member_token
 from auto_ontology.server.chat.helpers import (
     NODE_LABELS,
     ChatRequest,
@@ -645,16 +645,21 @@ async def chat_completions(
     """Answer one chat message through the system's semantic project and
     stream OpenAI-style SSE frames back.
 
-    A question is answered by one query of the semantic project that
-    ``ontology.yaml`` names, run as the app's Hopsworks login: a metric query,
-    or a listing of rows or values; or in words, when no dimension or join
-    answers it or it asks about the ontology itself. The app writes no SQL of
-    its own. Emits a ``sql`` event once the gateway planned the query, with
-    the planned SQL and the ``semantic_query``, just before it runs. Emits the
-    final answer as a ``result`` event, whose ``answer`` carries
-    ``semantic_query`` (the request, the project and build, and what the
-    gateway said of the run: rows, cut, cache, export) and ``sql_code``, the
-    SQL the gateway planned. Then, if the answer has rows, it generates and
+    A question is answered by one MetricFlow SQL query of one table of the
+    semantic project that ``ontology.yaml`` names, run as the member who
+    asks with the member token Hopsworks sends with the request
+    (``X-Hopsworks-User-Token``), or for a question the system's chat agent
+    asks, the one the app keeps for the member (``POST
+    /api/agent-chat/turn``); without one the request is refused with 401. A
+    query is a metric query or a listing of rows or values; a question is
+    answered in words when no field or relationship answers it or it asks
+    about the ontology itself. Emits a ``sql`` event once the semantic layer
+    compiled the query, with the compiled SQL and the ``semantic_query``,
+    just before it runs. Emits the final answer as a ``result`` event, whose
+    ``answer`` carries ``semantic_query`` (the request, its MetricFlow SQL
+    ``statement``, the project and build, and what the gateway said of the
+    run: rows, cut, cache) and ``sql_code``, the SQL the semantic layer
+    compiled. Then, if the answer has rows, it generates and
     persists the chart/table bubble and streams it as a ``charts`` event
     before the stream closes with ``[DONE]``.
 
@@ -664,7 +669,7 @@ async def chat_completions(
 
     Before the question is planned, the names in it are looked up among the
     entities of the Terms with certified entity columns, and each entity found
-    is given as a value of its column's group-by, with its spellings.
+    is given as a value of its column's field, with its spellings.
 
     The ``result`` event, or the ``error`` event of a run that failed, carries
     ``sources``: where the answer came from and when, an ``AnswerSources``
@@ -725,6 +730,10 @@ async def chat_completions(
         http_request, required=request.conversation_id is not None
     )
     caller = current_caller(http_request)
+    token = member_token(
+        http_request,
+        str(request.conversation_id) if request.conversation_id is not None else None,
+    )
     if request.conversation_id is not None and not has_permission(
         caller, "conversation:write"
     ):
@@ -831,6 +840,7 @@ async def chat_completions(
             if request.conversation_id is not None
             else None
         ),
+        member_token=token,
     )
     threading.Thread(target=_pump, args=(slot,), daemon=True).start()
     asyncio.create_task(_watch_disconnect(http_request, slot))

@@ -4,7 +4,11 @@
 
 """The wwi system as chat sees it after compile: the graph with its mirror of
 the served build, a fake gateway serving the generated project, a scripted
-strong model and a clock that moves only when slept."""
+strong model and a clock that moves only when slept.
+
+Every question is asked with :data:`TOKEN`, :data:`MEMBER`'s, unless a test
+says otherwise, so each gateway call it makes is sent with that token.
+"""
 
 from __future__ import annotations
 
@@ -16,13 +20,15 @@ from langchain_core.messages import BaseMessage
 
 from auto_ontology.dal.tests.builders import Ontology
 from auto_ontology.hopsworks.semantic_mirror import mirror
-from auto_ontology.hopsworks.semantic_project import Project
+from auto_ontology.hopsworks.semantic_project import Catalog, Project
 from auto_ontology.hopsworks.tests.fakes import STORE
 from auto_ontology.hopsworks.tests.semantic_fakes import (
+    FakeCatalog,
     FakeSemanticProject,
     build_graph,
-    relations,
+    feature_groups,
     serving_wwi,
+    wwi_generated,
     wwi_schema,
 )
 from auto_ontology.retrieval.semantic_chat.chat import Question, SemanticChat
@@ -35,16 +41,16 @@ from auto_ontology.retrieval.semantic_chat.plan import (
 from auto_ontology.retrieval.semantic_chat.retrieve import Retriever
 from auto_ontology.store import cypher
 
+MEMBER = "meb10000"
+TOKEN = "token-of-meb10000"
+GENERATED = "models/generated.yml"
 
-class FakeClock(Clock):
-    def __init__(self) -> None:
-        self.time = 0.0
-        self.slept: list[float] = []
-        super().__init__(self._sleep, lambda: self.time)
 
-    def _sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.time += seconds
+def wwi_catalog(files: Mapping[str, str] | None = None) -> Catalog:
+    """The catalog a build of ``files``, the generated wwi project by
+    default, serves."""
+    files = files if files is not None else {GENERATED: wwi_generated()}
+    return Catalog.read(FakeCatalog(files, feature_groups(wwi_schema())).answer())
 
 
 def wwi_system(
@@ -52,12 +58,12 @@ def wwi_system(
 ) -> tuple[FakeSemanticProject, dict[tuple[str, str], str]]:
     """The bound graph as ingest, compile and the mirror leave it for the
     generated wwi project, and a project that serves that project."""
-    made = wwi_schema()
-    columns = build_graph(Ontology(), made, STORE, pii=set(pii))
-    fake = serving_wwi(relations=relations(made), **project)
+    columns = build_graph(Ontology(), wwi_schema(), STORE, pii=set(pii))
+    fake = serving_wwi(**project)
     if fake.deployment_mode == "PINNED":
         fake.promote(fake.builds[-1].id)
     mirror(Project(fake))
+    fake.calls.clear()
     return fake, columns
 
 
@@ -69,8 +75,9 @@ def metric_id(name: str) -> str:
 def meaning(
     found: Mapping[str, Sequence[str]],
 ) -> Callable[[str], list[dict[str, Any]]]:
-    """A search by meaning that finds the metrics ``found`` lists for a word
-    the question holds, as the vectors would."""
+    """A search by meaning that finds the metrics ``found`` lists, each
+    ``<table>.<metric>``, for a word the question holds, as the vectors
+    would."""
 
     def search(question: str) -> list[dict[str, Any]]:
         hits = []
@@ -102,6 +109,9 @@ class FakeAsk:
     def prompt(self, index: int = 0) -> str:
         return str(self.asked[index][-1].content)
 
+    def system(self, index: int = 0) -> str:
+        return str(self.asked[index][0].content)
+
 
 def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
     filters = [
@@ -112,6 +122,7 @@ def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
     ]
     values: dict[str, Any] = {
         "kind": kind,
+        "table": None,
         "metrics": [],
         "group_by": [],
         "filters": filters,
@@ -141,15 +152,8 @@ def draft(**fields: Any) -> DraftMetric:
         "name": "stock_value",
         "label": "Stock value",
         "description": "The value of the stock on hand at unit price.",
-        "type": "simple",
-        "semantic_model": "sales_products",
-        "agg": "sum",
-        "expr": "stock_on_hand * unit_price",
-        "agg_time_dimension": None,
-        "numerator": None,
-        "denominator": None,
-        "metrics": [],
-        "filter": None,
+        "dataset": "sales_products",
+        "expr": "SUM(stock_on_hand * unit_price)",
     }
     values.update(fields)
     return DraftMetric(**values)
@@ -175,7 +179,21 @@ def chat(
     )
 
 
+class FakeClock(Clock):
+    def __init__(self) -> None:
+        self.time = 0.0
+        self.slept: list[float] = []
+        super().__init__(self._sleep, lambda: self.time)
+
+    def _sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.time += seconds
+
+
 def events(chat_: SemanticChat, text: str, **question: Any) -> list[dict[str, Any]]:
+    """The events of ``text`` asked with :data:`TOKEN`, unless ``question``
+    names another."""
+    question.setdefault("member_token", TOKEN)
     return list(chat_.stream(Question(question=text, **question)))
 
 
@@ -183,3 +201,13 @@ def result(found: list[dict[str, Any]]) -> dict[str, Any]:
     [last] = [event for event in found if event["type"] in ("result", "error")]
     assert last["type"] == "result", last
     return last["answer"]
+
+
+def executed(fake: FakeSemanticProject) -> list[str]:
+    """The statements the gateway ran, oldest first."""
+    return [call[2] for call in fake.gateway_calls() if call[0] == "execute"]
+
+
+def compiled_and_run(fake: FakeSemanticProject) -> list[str]:
+    """The gateway calls that compiled or ran a statement, by name."""
+    return [call[0] for call in fake.gateway_calls() if call[0] in ("sql", "execute")]

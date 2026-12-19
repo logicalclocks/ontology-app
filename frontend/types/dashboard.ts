@@ -3,7 +3,10 @@
 
 import type { SemanticQuery, SemanticRequest } from '@/types/semanticQuery';
 
-/** What a tile's query returned when it last ran. Mirrors `DashboardTileResult` in `auto_ontology/server/models.py`. */
+/**
+ * What a tile's query returned when the calling member last ran it. Mirrors
+ * `DashboardTileResult` in `auto_ontology/server/models.py`.
+ */
 export type DashboardTileResult = {
 	refreshed_at: string;
 	/** The build of the semantic project it ran on. */
@@ -32,9 +35,13 @@ export type DashboardTile = {
 		message_id: string | null;
 		available: boolean;
 	} | null;
-	/** Absent from a listing asked for without results; null when no result is kept. */
+	/**
+	 * The calling member's own result: a tile's rows are read as the member who
+	 * refreshes it and shown to nobody else. Absent from a listing asked for
+	 * without results; null until the member has refreshed the tile.
+	 */
 	result?: DashboardTileResult | null;
-	/** Why the last refresh kept the result the tile had: the result is not current. */
+	/** Why the member's last refresh kept the result they had: it is not current. */
 	refresh_error: { message: string; at: string } | null;
 };
 

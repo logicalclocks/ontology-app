@@ -25,17 +25,25 @@ from auto_ontology.retrieval.semantic_chat.tests.support import (
     wwi_system,
 )
 
-BY_STATUS = {"metrics": ["order_count"], "group_by": ["order__status"]}
+BY_STATUS = {
+    "table": "sales_orders",
+    "metrics": ["order_count"],
+    "group_by": ["status"],
+}
 STATUS_ROWS = [
-    {"order__status": "Delivered", "order_count": 930},
-    {"order__status": "Shipped", "order_count": 300},
-    {"order__status": "Backordered", "order_count": 203},
-    {"order__status": "Cancelled", "order_count": 114},
+    {"status": "Delivered", "order_count": 930},
+    {"status": "Shipped", "order_count": 300},
+    {"status": "Backordered", "order_count": 203},
+    {"status": "Cancelled", "order_count": 114},
 ]
-BY_SALESPERSON = {"metrics": ["total_line_amount"], "group_by": ["order__salesperson"]}
+BY_SALESPERSON = {
+    "table": "sales_order_lines",
+    "metrics": ["revenue"],
+    "group_by": ["sales_orders.salesperson"],
+}
 SALESPEOPLE = [
-    {"order__salesperson": "Archer Lamble", "total_line_amount": 1284310.5},
-    {"order__salesperson": "Kayla Woodcock", "total_line_amount": 1142118.2},
+    {"sales_orders_salesperson": "Archer Lamble", "revenue": 1284310.5},
+    {"sales_orders_salesperson": "Kayla Woodcock", "revenue": 1142118.2},
 ]
 SALESPERSON = [("sales_orders", "salesperson")]
 
@@ -104,14 +112,11 @@ def test_the_plan_is_shown_the_conversation_and_both_questions() -> None:
     assert "Turn 1. Asked: How many orders are there by status?" in prompt
     assert "Answered: There are 930 delivered orders" in prompt
     assert (
-        'Query (metric_query): {"metrics": ["order_count"], "group_by": ["order__status"]}'
-        in prompt
+        'Query (metric_query): {"table": "sales_orders", "metrics": ["order_count"], '
+        '"group_by": ["status"]}' in prompt
     )
-    assert (
-        "Result shown as a bar chart: 4 rows, columns order__status, order_count:"
-        in prompt
-    )
-    assert '  {"order__status": "Cancelled", "order_count": 114}' in prompt
+    assert "Result shown as a bar chart: 4 rows, columns status, order_count:" in prompt
+    assert '  {"status": "Cancelled", "order_count": 114}' in prompt
     assert "Question as asked: graph this" in prompt
     assert (
         "As a standalone question: Show the number of orders by status as a chart"
@@ -125,7 +130,7 @@ def test_the_plan_is_shown_the_conversation_and_both_questions() -> None:
 
 def test_a_question_outside_a_conversation_is_shown_none() -> None:
     fake, _ = wwi_system()
-    ask = FakeAsk([reply(metrics=["order_count"])])
+    ask = FakeAsk([reply(metrics=["sales_orders.order_count"])])
 
     events(chat(fake, ask), "How many orders are there?")
 
@@ -134,10 +139,7 @@ def test_a_question_outside_a_conversation_is_shown_none() -> None:
 
 
 def test_the_conversation_is_bounded_and_keeps_the_newest_turn() -> None:
-    rows = [
-        {"order__status": f"status {n}" + "x" * 100, "order_count": n}
-        for n in range(30)
-    ]
+    rows = [{"status": f"status {n}" + "x" * 100, "order_count": n} for n in range(30)]
     turns = [
         plan.Earlier(
             number=n,
@@ -145,7 +147,7 @@ def test_the_conversation_is_bounded_and_keeps_the_newest_turn() -> None:
             answer=f"answer {n} " + "a" * 2000,
             kind="metric_query",
             shown="table",
-            columns=("order__status", "order_count"),
+            columns=("status", "order_count"),
             rows=tuple(rows),
         )
         for n in range(1, 6)
@@ -158,7 +160,7 @@ def test_the_conversation_is_bounded_and_keeps_the_newest_turn() -> None:
     assert "Turn 1." not in text
     assert "left out for length" in text
     newest = text[text.index("Turn 5.") :]
-    assert newest.count('{"order__status"') == plan.CONTEXT_ROWS
+    assert newest.count('{"status"') == plan.CONTEXT_ROWS
     assert f"the first {plan.CONTEXT_ROWS}:" in newest
     assert "a" * plan.CONTEXT_ANSWER_CHARS not in newest
     assert "x" * plan.CONTEXT_VALUE_CHARS not in newest
@@ -169,8 +171,8 @@ def test_a_change_of_a_query_is_offered_its_metrics_and_names_the_turn() -> None
     ask = FakeAsk(
         [
             reply(
-                metrics=["order_count"],
-                group_by=["order__status"],
+                metrics=["sales_orders.order_count"],
+                group_by=["status"],
                 time_start="2025-01-01",
                 time_end="2025-12-31",
                 period="2025",
@@ -181,7 +183,9 @@ def test_a_change_of_a_query_is_offered_its_metrics_and_names_the_turn() -> None
 
     answer = result(events(chat(fake, ask), "only 2025", history=[STATUS_TURN]))
 
-    assert "- order_count (G" in ask.prompt(), "retrieval found no metric by itself"
+    assert "- sales_orders.order_count: Sales Order count." in ask.prompt(), (
+        "retrieval found no metric by itself"
+    )
     assert answer["semantic_query"]["refers_to"] == {
         "turn": 1,
         "message_id": "m-1",
@@ -190,7 +194,7 @@ def test_a_change_of_a_query_is_offered_its_metrics_and_names_the_turn() -> None
     assert [call[0] for call in _executed(fake)] == ["sql", "execute"]
 
 
-YEAR_2025 = {"start": "2025-01-01", "end": "2025-12-31"}
+YEAR_2025 = {"field": "order_date", "start": "2025-01-01", "end": "2025-12-31"}
 STATUS_2025_TURN = _turn(
     "How many orders were placed in 2025 by status?",
     {**BY_STATUS, "time_range": YEAR_2025},
@@ -203,9 +207,9 @@ def test_a_change_of_a_query_keeps_its_time_range() -> None:
     ask = FakeAsk(
         [
             reply(
-                metrics=["order_count"],
-                group_by=["order__status"],
-                filters=[("order__status", "=", '"Delivered"')],
+                metrics=["sales_orders.order_count"],
+                group_by=["status"],
+                filters=[("status", "=", '"Delivered"')],
                 time_start="2025-01-01",
                 time_end="2025-12-31",
                 refers_to=1,
@@ -215,8 +219,10 @@ def test_a_change_of_a_query_keeps_its_time_range() -> None:
 
     events(chat(fake, ask), "only the delivered ones", history=[STATUS_2025_TURN])
 
-    [ran] = [call[1] for call in _executed(fake) if call[0] == "execute"]
-    assert ran["time_range"] == YEAR_2025
+    [ran] = [call[2] for call in _executed(fake) if call[0] == "execute"]
+    assert "WHERE status = 'Delivered' AND " in ran
+    assert "order_date >= DATE '2025-01-01'" in ran
+    assert "order_date <= DATE '2025-12-31'" in ran
 
 
 def test_a_new_question_does_not_keep_an_earlier_turns_time_range() -> None:
@@ -224,8 +230,8 @@ def test_a_new_question_does_not_keep_an_earlier_turns_time_range() -> None:
     ask = FakeAsk(
         [
             reply(
-                metrics=["order_count"],
-                group_by=["order__salesperson"],
+                metrics=["sales_orders.order_count"],
+                group_by=["salesperson"],
                 time_start="2025-01-01",
                 time_end="2025-12-31",
                 period="in 2025",
@@ -239,8 +245,11 @@ def test_a_new_question_does_not_keep_an_earlier_turns_time_range() -> None:
         history=[STATUS_2025_TURN],
     )
 
-    [ran] = [call[1] for call in _executed(fake) if call[0] == "execute"]
-    assert "time_range" not in ran
+    [ran] = [call[2] for call in _executed(fake) if call[0] == "execute"]
+    assert ran == (
+        "SELECT salesperson AS salesperson, AGG(order_count) AS order_count "
+        "FROM sales_orders GROUP BY 1"
+    )
 
 
 # -- nothing earlier ---------------------------------------------------------
@@ -308,14 +317,14 @@ def test_a_redraw_shows_the_rows_shown_again_as_asked_with_no_query() -> None:
     assert record["rows"] == 4
     [spec] = answer["redrawn"]["charts"]
     assert spec["type"] == "line"
-    assert spec["x"]["key"] == "order__status"
+    assert spec["x"]["key"] == "status"
     assert sorted(point["order_count"] for point in spec["data"]) == [
         114,
         203,
         300,
         930,
     ]
-    assert answer["sql_columns"] == ["order__status", "order_count"]
+    assert answer["sql_columns"] == ["status", "order_count"]
     assert "as a line chart" in answer["response"]
     assert "no query was run" in answer["response"]
     assert _executed(fake) == []
@@ -328,7 +337,7 @@ def test_a_horizontal_chart_named_by_how_it_is_drawn_is_drawn() -> None:
             reply(
                 "redraw",
                 refers_to=1,
-                chart=_chart("hbar", x="order_count", y="order__status"),
+                chart=_chart("hbar", x="order_count", y="status"),
             )
         ]
     )
@@ -338,7 +347,7 @@ def test_a_horizontal_chart_named_by_how_it_is_drawn_is_drawn() -> None:
     )
 
     [spec] = answer["redrawn"]["charts"]
-    assert (spec["type"], spec["x"]["key"]) == ("hbar", "order__status")
+    assert (spec["type"], spec["x"]["key"]) == ("hbar", "status")
     assert len(ask.asked) == 1
 
 
@@ -352,6 +361,37 @@ def test_a_redraw_as_a_table_gives_the_rows_shown() -> None:
     assert answer["sql_response_from_db"] is not None
     assert "as a table" in answer["response"]
     assert _executed(fake) == []
+
+
+def test_a_part_of_a_result_stays_one_when_it_is_shown_or_asked_about_again() -> None:
+    fake, _ = wwi_system()
+    turn = {
+        **STATUS_TURN,
+        "semantic_query": {**STATUS_TURN["semantic_query"], "cut": True},
+    }
+    told: list[str] = []
+
+    def write(prompt: str) -> str:
+        told.append(prompt)
+        return "From the result shown: 930 orders are delivered."
+
+    ask = FakeAsk(
+        [
+            reply("redraw", refers_to=1, chart=_chart("table")),
+            reply("about_result", refers_to=1),
+        ]
+    )
+    the_chat = chat(fake, ask, write=write)
+
+    again = result(events(the_chat, "as a table", history=[turn]))
+    about = result(events(the_chat, "Which are delivered?", history=[turn]))
+
+    part = "only a part of what the query has"
+    assert f"columns status, order_count, {part}:" in ask.prompt(0)
+    assert again["semantic_query"]["cut"] is True
+    assert "the 4 rows it showed, a part of what its query has;" in again["response"]
+    assert about["semantic_query"]["cut"] is True
+    assert f"Rows (4, {part}" in told[0]
 
 
 def test_a_redraw_of_one_row_says_row() -> None:
@@ -394,7 +434,7 @@ def test_a_redraw_of_a_redraw_names_the_question_its_rows_answer() -> None:
 
 def test_a_redraw_of_two_group_bys_splits_the_series_by_the_other() -> None:
     rows = [
-        {"metric_time__month": month, "order__status": status, "order_count": n}
+        {"order_date_month": month, "status": status, "order_count": n}
         for month, status, n in [
             ("2025-01-01", "Delivered", 31),
             ("2025-01-01", "Cancelled", 4),
@@ -406,8 +446,9 @@ def test_a_redraw_of_two_group_bys_splits_the_series_by_the_other() -> None:
         _turn(
             "Orders per month and status?",
             {
+                "table": "sales_orders",
                 "metrics": ["order_count"],
-                "group_by": ["metric_time__month", "order__status"],
+                "group_by": ["order_date:month", "status"],
             },
             rows,
             shown="table",
@@ -419,7 +460,7 @@ def test_a_redraw_of_two_group_bys_splits_the_series_by_the_other() -> None:
     answer = result(events(chat(fake, ask), "graph this", history=history))
 
     [spec] = answer["redrawn"]["charts"]
-    assert spec["x"]["key"] == "metric_time__month"
+    assert spec["x"]["key"] == "order_date_month"
     assert {item["label"] for item in spec["series"]} == {"Delivered", "Cancelled"}
 
 
@@ -427,10 +468,10 @@ def test_a_redraw_the_rows_cannot_give_becomes_a_query_built_from_the_turn() -> 
     fake, _ = wwi_system()
     ask = FakeAsk(
         [
-            reply("redraw", refers_to=1, chart=_chart("line", x="metric_time__month")),
+            reply("redraw", refers_to=1, chart=_chart("line", x="order_date_month")),
             reply(
-                metrics=["order_count"],
-                group_by=["metric_time__month"],
+                metrics=["sales_orders.order_count"],
+                group_by=["order_date:month"],
                 refers_to=1,
             ),
         ]
@@ -442,10 +483,10 @@ def test_a_redraw_the_rows_cannot_give_becomes_a_query_built_from_the_turn() -> 
 
     assert (
         "Turn 1's result cannot be shown as asked: its result has the columns "
-        "order__status, order_count, and x metric_time__month is not one of them"
+        "status, order_count, and x order_date_month is not one of them"
     ) in ask.prompt(1)
     assert answer["semantic_query"]["kind"] == "metric_query"
-    assert answer["semantic_query"]["request"]["group_by"] == ["metric_time__month"]
+    assert answer["semantic_query"]["request"]["group_by"] == ["order_date:month"]
     assert [call[0] for call in _executed(fake)] == ["sql", "execute"]
 
 
@@ -470,7 +511,7 @@ def test_a_turn_over_a_column_tagged_pii_is_shown_and_drawn_like_any_other() -> 
     fake, _ = wwi_system(pii=SALESPERSON)
     history = [
         _turn(
-            "What is the total line amount per salesperson?",
+            "What is the revenue per salesperson?",
             BY_SALESPERSON,
             SALESPEOPLE,
             response="Archer Lamble leads with 1,284,310.50.",
@@ -481,7 +522,7 @@ def test_a_turn_over_a_column_tagged_pii_is_shown_and_drawn_like_any_other() -> 
     answer = result(events(chat(fake, ask), "graph this", history=history))
 
     assert "Archer Lamble leads" in ask.prompt()
-    assert '"order__salesperson": "Archer Lamble"' in ask.prompt()
+    assert '"sales_orders_salesperson": "Archer Lamble"' in ask.prompt()
     assert answer["semantic_query"]["kind"] == "redraw"
     assert "Archer Lamble" in answer["sql_response_from_db"][0]
     assert _executed(fake) == []
@@ -530,9 +571,9 @@ def test_a_question_about_the_result_is_answered_from_its_rows_and_definitions()
     [prompt] = write.asked
     assert "Begin by saying that you answer from the result shown" in prompt
     assert "Rows (4):" in prompt
-    assert '{"order__status": "Backordered", "order_count": 203}' in prompt
+    assert '{"status": "Backordered", "order_count": 203}' in prompt
     assert "- order_count (metric): Sales Order count" in prompt
-    assert "- order__status (group-by): Status" in prompt
+    assert "- status (group-by status)" in prompt
     assert [e["node"] for e in found if e["type"] == "step"][-2:] == [EXPLAIN, EXPLAIN]
 
 
@@ -561,7 +602,7 @@ def test_an_answer_that_keeps_stating_what_the_rows_do_not_hold_is_refused() -> 
     assert "1,544" in answer["response"]
 
 
-SALES = {"metrics": ["total_line_amount"]}
+SALES = {"table": "sales_order_lines", "metrics": ["revenue"]}
 
 
 @pytest.mark.parametrize(
@@ -574,7 +615,7 @@ SALES = {"metrics": ["total_line_amount"]}
             "Is that right?",
             {
                 **SALES,
-                "having": [{"metric": "total_line_amount", "op": "<", "value": 999}],
+                "having": [{"metric": "revenue", "op": "<", "value": 999}],
             },
             "Sales were 10.",
         ),
@@ -587,7 +628,7 @@ def test_a_figure_the_rows_do_not_hold_is_refused_whoever_else_states_it(
     figure: one the question, an earlier answer or the query states is not
     a value of the result."""
     fake, _ = wwi_system()
-    history = [_turn("What were the sales?", query, [{"total_line_amount": 10}])]
+    history = [_turn("What were the sales?", query, [{"revenue": 10}])]
     history[0]["response"] = response
     write = FakeWrite(*["From the result shown, sales was 999."] * (REPAIRS + 1))
     ask = FakeAsk([reply("about_result", refers_to=1)])
@@ -625,10 +666,10 @@ def test_the_figures_an_answer_states_are_checked_against_the_rows(
     text: str, missing: list[str]
 ) -> None:
     rows = [
-        {"metric_time__month": "2025-03-01", "status": "Delivered", "n": 930},
-        {"metric_time__month": "2025-04-01", "status": "Shipped", "n": 300},
-        {"metric_time__month": "2025-05-01", "status": "A", "n": 1284310.5},
-        {"metric_time__month": "2025-06-01", "status": "B", "n": 1142118.2},
+        {"order_date_month": "2025-03-01", "status": "Delivered", "n": 930},
+        {"order_date_month": "2025-04-01", "status": "Shipped", "n": 300},
+        {"order_date_month": "2025-05-01", "status": "A", "n": 1284310.5},
+        {"order_date_month": "2025-06-01", "status": "B", "n": 1142118.2},
     ]
 
     assert earlier.unstated(text, rows, ["Sales Order count"]) == missing

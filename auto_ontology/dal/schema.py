@@ -644,6 +644,8 @@ METRIC_DRAFT_STATES = (
     METRIC_DRAFT_PROMOTION,
     METRIC_DRAFT_FAILED,
 )
+#: The alteration that adds ``saved_at`` to ``metric_drafts``.
+METRIC_DRAFT_SAVED_STEP = "alter:metric_drafts:saved_at"
 
 metric_drafts = _table(
     "metric_drafts",
@@ -662,6 +664,12 @@ metric_drafts = _table(
     # Why the confirmation failed, or what it waits for.
     Column("message", Text, nullable=True),
     Column("build_id", BigInteger, nullable=True),
+    # When a confirmation of the draft saved its definition file. Another
+    # draft of the same name and definition saves the same file, so only a
+    # confirmation that recorded its save deletes it again.
+    Column(
+        "saved_at", UTCDateTime, nullable=True, info={ADDED_BY: METRIC_DRAFT_SAVED_STEP}
+    ),
     Column("created_at", UTCDateTime, nullable=False, server_default=_NOW),
     Column(
         "updated_at", UTCDateTime, nullable=False, server_default=_NOW, onupdate=utcnow
@@ -788,8 +796,9 @@ document_entry_kinds = _table(
 
 # The tiles of the system's one dashboard: chat answers that ran a query of
 # the semantic layer, saved by the members who may chat and shared between
-# them. A row is what a tile is; what its query returned is a file
-# (auto_ontology.infra.dashboard_files), since a result holds data.
+# them. A row is what a tile is; what its query returned is each member's
+# own file (auto_ontology.infra.dashboard_files), since a result holds data
+# that member may read.
 dashboard_tiles = _table(
     "dashboard_tiles",
     _id(),
@@ -810,11 +819,9 @@ dashboard_tiles = _table(
     # A Hopsworks username.
     Column("created_by", ID, nullable=False),
     Column("created_at", UTCDateTime, nullable=False, server_default=_NOW),
-    # The name of the file that holds the tile's result, set once that file
-    # is written.
+    # Null in every row the app writes, and never read: a result and why a
+    # refresh kept it are each member's own, in the dashboard files.
     Column("result_file", ID, nullable=True),
-    # Why the last refresh left the result as it was, and when: the result
-    # is not current. Null once a refresh replaced it.
     Column("refresh_error", Text, nullable=True),
     Column("refresh_failed_at", UTCDateTime, nullable=True),
 )
@@ -949,6 +956,7 @@ __all__ = [
     "METRIC_DRAFT_FAILED",
     "METRIC_DRAFT_PENDING",
     "METRIC_DRAFT_PROMOTION",
+    "METRIC_DRAFT_SAVED_STEP",
     "METRIC_DRAFT_STATES",
     "NAMES_BY_MODEL",
     "NAMES_BY_PERSON",

@@ -11,23 +11,21 @@ import type { MetricDraft, MetricDraftResult } from '@/types/semanticQuery';
 import { DraftMetricCard } from './DraftMetricCard';
 import { MessageBubble } from './MessageBubble';
 
-const DEFINITION = `metrics:
-- name: stock_value
-  label: Stock value
-  type: simple
-  type_params:
-    expr: stock_on_hand * unit_price
-    metric_aggregation_params:
-      semantic_model: sales_products
-      agg: sum
+const DEFINITION = `knowledge:
+  datasets:
+  - name: sales_products
+    calculations:
+    - name: stock_value
+      label: Stock value
+      expr: SUM(stock_on_hand * unit_price)
 `;
 
 const offered: MetricDraft = {
 	id: 'd1',
-	name: 'stock_value',
+	name: 'sales_products.stock_value',
 	label: 'Stock value',
 	hash: 'a'.repeat(64),
-	words: 'Stock value (stock_value): the sum of stock_on_hand * unit_price over sales_products.',
+	words: 'Stock value (sales_products.stock_value): SUM(stock_on_hand * unit_price) over sales_products.',
 	definition: DEFINITION,
 	state: 'pending_confirmation',
 	message: null,
@@ -53,7 +51,8 @@ describe('DraftMetricCard', () => {
 				{ state: 'completed', build_id: 5141 },
 				{
 					response: 'stock_value: 1234.5.',
-					sql_code: 'SELECT SUM("stock_on_hand" * "unit_price") AS "stock_value"',
+					sql_code:
+						'SELECT SUM("stock_on_hand" * "unit_price") AS "stock_value" FROM "sales_products_1"',
 					sql_columns: ['stock_value'],
 					sql_response_from_db: ['[{"stock_value": 1234.5}]'],
 					semantic_query: {
@@ -61,6 +60,7 @@ describe('DraftMetricCard', () => {
 						project: 'sales_ontology_p3',
 						build: 5141,
 						request: {
+							table: 'sales_products',
 							metrics: ['stock_value'],
 							group_by: [],
 							where: [],
@@ -71,6 +71,8 @@ describe('DraftMetricCard', () => {
 							time_range: null,
 							apply_group_by: true,
 						},
+						statement:
+							'SELECT AGG("stock_value") AS "stock_value" FROM "sales_products"',
 					},
 				},
 			),
@@ -78,8 +80,10 @@ describe('DraftMetricCard', () => {
 		render(<DraftMetricCard draft={offered} />);
 
 		expect(within(card()).getByText(offered.words)).toBeTruthy();
-		expect(within(card()).getByText('models/drafted/stock_value.yml')).toBeTruthy();
-		expect(within(card()).getByText(/metric_aggregation_params/)).toBeTruthy();
+		expect(
+			within(card()).getByText('models/drafted/sales_products.stock_value.yml'),
+		).toBeTruthy();
+		expect(within(card()).getByText(/expr: SUM\(stock_on_hand \* unit_price\)/)).toBeTruthy();
 		expect(within(card()).getByRole('status').textContent).toBe(
 			'Waiting for your confirmation',
 		);
@@ -93,7 +97,13 @@ describe('DraftMetricCard', () => {
 		expect(within(card()).queryByRole('button', { name: /Confirm/ })).toBeNull();
 		expect(card().textContent).toContain('stock_value: 1234.5');
 		expect(within(card()).getByText('1234.5')).toBeTruthy();
-		expect(within(card()).getByRole('region', { name: 'Semantic query' })).toBeTruthy();
+		const query = within(card()).getByRole('region', { name: 'Semantic query' });
+		expect(within(query).getByText('MetricFlow SQL')).toBeTruthy();
+		expect(
+			within(query).getByText(
+				'SELECT AGG("stock_value") AS "stock_value" FROM "sales_products"',
+			),
+		).toBeTruthy();
 	});
 
 	it('shows a pending promotion and a failure with the layer’s message', async () => {
@@ -119,12 +129,13 @@ describe('DraftMetricCard', () => {
 				draft={{
 					...offered,
 					state: 'failed',
-					message: 'build 5141 is INVALID: ERROR METRIC metric:stock_value: broken',
+					message:
+						'build 5141 is INVALID: ERROR EXPR calculation:sales_products.stock_value: broken',
 				}}
 			/>,
 		);
 		expect(within(card()).getByRole('status').textContent).toBe('Not added');
-		expect(within(card()).getByText(/is INVALID: ERROR METRIC/)).toBeTruthy();
+		expect(within(card()).getByText(/is INVALID: ERROR EXPR/)).toBeTruthy();
 		expect(within(card()).queryByRole('button', { name: /Confirm/ })).toBeNull();
 	});
 

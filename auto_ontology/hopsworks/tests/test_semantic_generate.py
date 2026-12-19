@@ -2,182 +2,50 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The generated semantic project (plan D40): the wwi example against the
-project written by hand that answered its questions, and the rules for
-personal data, column types and names."""
+"""The semantic project the ontology gives: the ``knowledge:`` YAML of its
+datasets, what the strong model proposes and what of it is kept, the
+certified questions as saved queries, and what is left out when the layer
+refuses it. That the compiler accepts the file is the loadtests' business."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
 from auto_ontology.hopsworks import semantic_generate as g
-from auto_ontology.hopsworks.semantic_bridge import Suggestion, saved_query
+from auto_ontology.hopsworks.semantic_bridge import Suggestion, valid_name
 from auto_ontology.hopsworks.tests.semantic_fakes import (
     FakeModel,
     build_graph,
     measure,
+    wwi_generated,
     wwi_model,
     wwi_schema,
 )
 
-REFERENCE = Path(__file__).parent / "fixtures" / "wwi_semantic.yml"
 C = g.SourceColumn
+LINES = "sales_order_lines"
 
 
-def _by_feature_group(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """The semantic models by the feature group they read: ``ref('x')``."""
-    return {
-        model["model"].removeprefix("ref('").removesuffix("')"): model
-        for model in document.get("semantic_models") or []
-    }
+def _datasets(generated: g.Generated) -> dict[str, dict[str, Any]]:
+    """The datasets of the generated file as it is written, by name."""
+    document = yaml.safe_load(generated.render())
+    assert list(document) == ["knowledge"] and list(document["knowledge"]) == [
+        "datasets"
+    ]
+    return {d["name"]: d for d in document["knowledge"]["datasets"]}
 
 
-def _elements(model: dict[str, Any], kind: str) -> set[tuple[str, str, str]]:
-    """``(name, type, column)`` of each entity or dimension; an element
-    without ``expr`` reads the column of its name."""
-    return {
-        (e["name"], e.get("type", "foreign"), str(e.get("expr", e["name"])))
-        for e in model.get(kind) or []
-    }
-
-
-def _measures(model: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {m["name"]: m for m in model.get("measures") or []}
-
-
-def _document(generated: g.Generated) -> dict[str, Any]:
-    return yaml.safe_load(generated.render())
+def _exprs(dataset: dict[str, Any]) -> dict[str, str]:
+    return {c["name"]: c["expr"] for c in dataset.get("calculations") or []}
 
 
 @pytest.fixture
-def wwi() -> dict[str, Any]:
-    return _document(g.generate(wwi_schema(), ask=wwi_model()))
-
-
-def test_the_wwi_schema_gives_the_project_written_by_hand(wwi: dict[str, Any]) -> None:
-    reference = _by_feature_group(yaml.safe_load(REFERENCE.read_text()))
-    generated = _by_feature_group(wwi)
-
-    # The hand-written file left out the CRM accounts, which join nothing.
-    assert set(generated) == set(reference) | {"sales_crm_accounts"}
-    for group, written in reference.items():
-        model = generated[group]
-        assert model["config"]["meta"]["hopsworks"] == {
-            "feature_group": group,
-            "version": 1,
-        }
-        assert _elements(model, "entities") == _elements(written, "entities"), group
-        dimensions = _elements(model, "dimensions")
-        expected = _elements(written, "dimensions") - {
-            # The constant date the order lines needed before HWORKS-3965.
-            ("no_date", "time", "DATE '1970-01-01'")
-        }
-        assert expected <= dimensions, group
-        # Numeric columns are dimensions too (plan D40, fact 2), and the code
-        # of a state the hand-written file left out.
-        assert (
-            dimensions - expected
-            == {
-                "sales_orders": set(),
-                "sales_order_lines": {
-                    ("quantity", "categorical", "quantity"),
-                    ("unit_price", "categorical", "unit_price"),
-                },
-                "sales_customers": {("credit_limit", "categorical", "credit_limit")},
-                "sales_cities": {("population", "categorical", "population")},
-                "sales_state_provinces": {("code", "categorical", "code")},
-                "sales_products": {("unit_price", "categorical", "unit_price")},
-            }[group]
-        ), group
-        for name, written_measure in _measures(written).items():
-            found = _measures(model)[name]
-            assert (found["agg"], found["expr"]) == (
-                written_measure["agg"],
-                written_measure["expr"],
-            ), name
-
-    lines = generated["sales_order_lines"]
-    assert "defaults" not in lines
-    assert _measures(lines)["revenue"]["agg_time_dimension"] == "order__order_date"
-    assert _measures(lines)["units"]["agg_time_dimension"] == "order__order_date"
-    assert generated["sales_orders"]["defaults"] == {"agg_time_dimension": "order_date"}
-    assert generated["sales_customers"]["defaults"] == {
-        "agg_time_dimension": "account_opened"
-    }
-    products = generated["sales_products"]
-    assert "defaults" not in products
-    assert _measures(products) == {
-        "product_count": {
-            "name": "product_count",
-            "label": "Product count",
-            "description": "The number of distinct product_id values of sales_products.",
-            "agg": "count_distinct",
-            "expr": "product_id",
-        }
-    }
-    # Every table with a key counts its keys; nothing else is summed but what
-    # the model proposed.
-    assert {group: sorted(_measures(model)) for group, model in generated.items()} == {
-        "sales_cities": ["city_count"],
-        "sales_crm_accounts": ["account_count"],
-        "sales_customers": ["customer_count"],
-        "sales_order_lines": ["order_line_count", "revenue", "units"],
-        "sales_orders": ["order_count"],
-        "sales_products": ["product_count"],
-        "sales_state_provinces": ["state_province_count"],
-    }
-    metrics = {m["name"]: m for m in wwi["metrics"]}
-    assert metrics["revenue"]["type_params"] == {"measure": "revenue"}
-    assert metrics["revenue_per_order"] == {
-        "name": "revenue_per_order",
-        "label": "Revenue per order",
-        "description": "Revenue over orders, the basket size.",
-        "type": "ratio",
-        "type_params": {"numerator": "revenue", "denominator": "order_count"},
-    }
-    labels = [m.get("label") for m in wwi["metrics"]]
-    assert len(labels) == len(set(labels))
-
-
-def test_the_five_questions_name_what_the_generated_project_defines(
-    wwi: dict[str, Any],
-) -> None:
-    """The group-bys and filters spike S1 asked the five questions with."""
-    models = _by_feature_group(wwi)
-    qualified = {
-        f"{model_primary(model)}__{d['name']}"
-        for model in models.values()
-        for d in model.get("dimensions") or []
-    }
-    assert {
-        "order__status",
-        "order__salesperson",
-        "state_province__state_name",
-        "product__product_name",
-        "product__stock_on_hand",
-    } <= qualified
-    assert {"revenue", "order_count", "customer_count"} <= {
-        m["name"] for m in wwi["metrics"]
-    }
-    # customer -> city -> state_province: the two hops of the state question.
-    assert ("city", "foreign", "city_id") in _elements(
-        models["sales_customers"], "entities"
-    )
-    assert ("state_province", "foreign", "state_province_id") in _elements(
-        models["sales_cities"], "entities"
-    )
-
-
-def model_primary(model: dict[str, Any]) -> str:
-    return next(
-        (e["name"] for e in model.get("entities") or [] if e["type"] == "primary"),
-        model.get("primary_entity", ""),
-    )
+def wwi() -> dict[str, dict[str, Any]]:
+    return _datasets(g.generate(wwi_schema(), ask=wwi_model()))
 
 
 def _with(table: str, schema: g.Schema, **changes: Any) -> g.Schema:
@@ -189,74 +57,340 @@ def _with(table: str, schema: g.Schema, **changes: Any) -> g.Schema:
     )
 
 
-def test_a_proposal_that_reads_as_a_measure_or_metric_made_before_is_left_out() -> None:
-    """Finding F10: the model proposed a count of order_id beside the
-    distinct count of the key, which holds each order once."""
+def _table(name: str, schema: g.Schema | None = None) -> g.SourceTable:
+    return next(t for t in (schema or wwi_schema()).tables if t.name == name)
+
+
+# -- what a schema gives -----------------------------------------------------------
+
+
+def test_the_wwi_schema_gives_the_project_the_chat_tests_serve() -> None:
+    generated = g.generate(wwi_schema(), ask=wwi_model())
+    assert yaml.safe_load(generated.render()) == yaml.safe_load(wwi_generated())
+    assert generated.files() == {g.GENERATED: generated.render()}
+
+
+def test_a_feature_group_is_a_dataset_bound_to_its_version(
+    wwi: dict[str, dict[str, Any]],
+) -> None:
+    assert set(wwi) == {t.name for t in wwi_schema().tables}
+    lines = wwi[LINES]
+    assert lines["source"] == "ref('sales_order_lines')"
+    assert lines["meta"]["hopsworks"] == {
+        "feature_group": "sales_order_lines",
+        "version": 1,
+    }
+    assert lines["label"] == "Order Line"
+    assert lines["primary_key"] == ["order_line_id"]
+    # The layer reads a dataset's columns from its feature group.
+    assert "columns" not in lines
+
+
+def test_a_feature_group_of_another_store_names_it() -> None:
+    schema = _with("sales_cities", wwi_schema(), feature_store="geo_featurestore")
+    assert _datasets(g.generate(schema))["sales_cities"]["meta"]["hopsworks"] == {
+        "feature_group": "sales_cities",
+        "version": 1,
+        "feature_store": "geo_featurestore",
+    }
+
+
+def test_a_foreign_key_is_a_relationship_to_the_dataset_it_points_at(
+    wwi: dict[str, dict[str, Any]],
+) -> None:
+    assert wwi[LINES]["relationships"] == [
+        {
+            # `order`, the key's own word, is a keyword.
+            "name": "sales_orders",
+            "target": "sales_orders",
+            "key": [{"name": "order_id", "expr": "order_id"}],
+        },
+        {
+            "name": "product",
+            "target": "sales_products",
+            "key": [{"name": "product_id", "expr": "product_id"}],
+        },
+    ]
+    assert wwi["sales_customers"]["relationships"][0]["target"] == "sales_cities"
+    assert "relationships" not in wwi["sales_products"]
+
+
+def test_a_relationships_key_is_named_as_its_target_has_it() -> None:
+    orders = _table("sales_orders")
+    schema = replace(
+        _with(
+            "sales_orders",
+            wwi_schema(),
+            columns=(*orders.columns, C("Bill To", "int")),
+        ),
+        joins=(
+            g.Join("sales_orders", "Bill To", "sales_customers", "customer_id"),
+            g.Join("sales_orders", "salesperson", "sales_customers", "name"),
+            g.Join("sales_orders", "gone", "sales_customers", "customer_id"),
+            g.Join("sales_orders", "order_id", "sales_orders", "order_id"),
+        ),
+    )
+    generated = g.generate(schema)
+
+    assert _datasets(generated)["sales_orders"]["relationships"] == [
+        {
+            "name": "bill_to",
+            "target": "sales_customers",
+            "key": [{"name": "customer_id", "expr": '"Bill To"'}],
+        }
+    ]
+    report = "\n".join(generated.report)
+    for why in (
+        "join sales_orders.salesperson to sales_customers left out: "
+        "sales_customers.name is not the key of sales_customers",
+        "join sales_orders.gone to sales_customers left out: the column is gone",
+        "join sales_orders.order_id to sales_orders left out: a table that joins "
+        "itself",
+    ):
+        assert why in report
+
+
+def test_a_metric_is_an_aggregate_calculation(wwi: dict[str, dict[str, Any]]) -> None:
+    assert _exprs(wwi[LINES]) == {
+        "order_line_count": "COUNT(DISTINCT order_line_id)",
+        "revenue": "SUM(quantity * unit_price)",
+        "units": "SUM(quantity)",
+        "average_unit_price": ("CAST(AGG(revenue) AS DOUBLE) / NULLIF(AGG(units), 0)"),
+    }
+    # Every table with a key counts it; nothing is summed but what the model
+    # proposed.
+    assert _exprs(wwi["sales_orders"]) == {
+        "order_count": "COUNT(DISTINCT order_id)",
+    }
+    assert _exprs(wwi["sales_products"]) == {
+        "product_count": "COUNT(DISTINCT product_id)"
+    }
+
+
+def test_a_metric_says_what_it_measures(wwi: dict[str, dict[str, Any]]) -> None:
+    [count] = wwi["sales_products"]["calculations"]
+    assert count == {
+        "name": "product_count",
+        "label": "Product count",
+        "description": "The number of distinct product_id values of sales_products.",
+        "expr": "COUNT(DISTINCT product_id)",
+    }
+
+
+def test_without_a_model_the_project_still_counts_every_key() -> None:
+    assert g.generate(wwi_schema()).metric_names() == [
+        "sales_cities.city_count",
+        "sales_crm_accounts.account_count",
+        "sales_customers.customer_count",
+        "sales_order_lines.order_line_count",
+        "sales_orders.order_count",
+        "sales_products.product_count",
+        "sales_state_provinces.state_province_count",
+    ]
+
+
+# -- what the model proposes ----------------------------------------------------------
+
+
+def test_a_proposal_that_reads_as_a_metric_made_before_is_left_out() -> None:
     model = wwi_model()
     model.tables["sales_orders"] = g.TableProposal(
         measures=[
             measure("order_count", "count", "order_id"),
             measure("orders", "count_distinct", "(sales_orders.order_id)"),
+            measure("placed", "count", "ORDER_ID"),
         ],
         time=None,
         time_reason=None,
     )
-    lines = model.tables["sales_order_lines"]
-    lines.measures.append(measure("line_amount", "sum", "(quantity*unit_price)"))
+    lines = model.tables[LINES]
+    lines.measures.append(measure("line_amount", "sum", "(unit_price*quantity)"))
     assert model.metrics is not None
     model.metrics.metrics.append(
-        model.metrics.metrics[0].model_copy(update={"name": "basket_size"})
+        model.metrics.metrics[0].model_copy(update={"name": "unit_revenue"})
     )
 
     generated = g.generate(wwi_schema(), ask=model)
-    models = _by_feature_group(_document(generated))
 
-    assert sorted(_measures(models["sales_orders"])) == ["order_count"]
-    assert sorted(_measures(models["sales_order_lines"])) == [
+    found = _datasets(generated)
+    assert set(_exprs(found["sales_orders"])) == {"order_count"}
+    assert set(_exprs(found[LINES])) == {
         "order_line_count",
         "revenue",
         "units",
-    ]
-    assert [m.name for m in generated.metrics if m.type == "ratio"] == [
-        "revenue_per_order"
-    ]
+        "average_unit_price",
+    }
     for line in (
-        "measure sales_orders.orders left out: it reads as order_count does",
-        "measure sales_order_lines.line_amount left out: it reads as revenue does",
-        "metric basket_size left out: it reads as revenue_per_order does",
+        "metric sales_orders.orders left out: it reads as order_count does",
+        "metric sales_orders.placed left out: it reads as order_count does",
+        f"metric {LINES}.line_amount left out: it reads as revenue does",
+        f"metric {LINES}.unit_revenue left out: it reads as average_unit_price does",
     ):
         assert line in generated.report
-    # A count of a key that a feature group with an event time may hold on
-    # several rows counts rows.
+
+
+def test_a_count_of_the_key_of_a_feature_group_with_an_event_time_is_kept() -> None:
+    """A feature group with an event time repeats its key over time, so a
+    count of the key counts each row and is no distinct count of it."""
+    model = wwi_model()
+    model.tables["sales_orders"] = g.TableProposal(
+        measures=[
+            measure("order_count", "count", "order_id"),
+            measure("orders", "count_distinct", "(sales_orders.order_id)"),
+            measure("placed", "count", "ORDER_ID"),
+        ],
+        time=None,
+        time_reason=None,
+    )
     timed = _with("sales_orders", wwi_schema(), event_time="order_date")
+
     generated = g.generate(timed, ask=model)
-    assert sorted(
-        _measures(_by_feature_group(_document(generated))["sales_orders"])
-    ) == [
-        "order_count",
-        "sales_orders_order_count",
-    ]
+
+    assert _exprs(_datasets(generated)["sales_orders"]) == {
+        "order_count": "COUNT(DISTINCT order_id)",
+        "number_of_order_count": "COUNT(order_id)",
+    }
+    for line in (
+        "metric sales_orders.orders left out: it reads as order_count does",
+        "metric sales_orders.placed left out: it reads as number_of_order_count does",
+    ):
+        assert line in generated.report
 
 
-def test_the_event_time_is_the_agg_time_when_there_are_several_dates() -> None:
+def _cross(name: str, kind: str, **fields: Any) -> g.ProposedMetric:
+    values: dict[str, Any] = {
+        "name": name,
+        "label": name.capitalize(),
+        "description": f"The {name}.",
+        "kind": kind,
+        "numerator": None,
+        "denominator": None,
+        "expr": None,
+        "metrics": [],
+    }
+    return g.ProposedMetric(**{**values, **fields})
+
+
+def test_a_ratio_or_derived_metric_reads_metrics_of_one_dataset() -> None:
+    model = wwi_model()
+    reads = [f"{LINES}.revenue", f"{LINES}.units"]
+    model.metrics = g.MetricProposals(
+        metrics=[
+            _cross("margin", "derived", expr="(revenue - units) / 2", metrics=reads),
+            _cross("price", "derived", expr="100 * revenue / units", metrics=reads),
+            _cross("bad", "ratio", numerator=reads[0], denominator=f"{LINES}.profit"),
+            _cross(
+                "per_order",
+                "ratio",
+                numerator=reads[0],
+                denominator="sales_orders.order_count",
+            ),
+            _cross("sql", "derived", expr="abs(revenue)", metrics=reads[:1]),
+            _cross("itself", "ratio", numerator=reads[0], denominator=reads[0]),
+        ]
+    )
+
+    generated = g.generate(wwi_schema(), ask=model)
+
+    found = _exprs(_datasets(generated)[LINES])
+    assert found["margin"] == "CAST(AGG(revenue) - AGG(units) AS DOUBLE) / 2"
+    assert found["price"] == (
+        "CAST(100 * AGG(revenue) AS DOUBLE) / NULLIF(AGG(units), 0)"
+    )
+    assert set(found) & {"bad", "per_order", "sql", "itself"} == set()
+    assert (
+        "metric per_order left out: it is not a ratio of the metrics of one table"
+        in generated.report
+    )
+
+
+def test_an_expression_reads_readable_columns_of_its_own_table() -> None:
+    table = g.SourceTable(
+        "events",
+        2,
+        (
+            C("event_id", "bigint"),
+            C("payload", "json"),
+            C("happened", "timestamp(0) with time zone"),
+            C("flag", "boolean"),
+            C("amount", "decimal(18,4)"),
+            C("value", "double"),
+            C("note", "varchar(500)"),
+        ),
+        primary_key=("event_id",),
+    )
+
+    def made(expr: str, agg: str = "sum") -> tuple[str, tuple[str, ...]] | str:
+        return g.measure_expression(expr, agg, table, keys=("event_id",))
+
+    assert made("amount * 2") == ("amount * 2", ("amount",))
+    assert made("amount / event_id", "max") == (
+        "CAST(amount AS DOUBLE) / NULLIF(event_id, 0)",
+        ("amount", "event_id"),
+    )
+    assert made("events.VALUE") == ('"value"', ("value",))
+    assert made("happened", "max") == ("happened", ("happened",))
+    assert made("CASE WHEN flag THEN 1 ELSE 0 END", "count") == (
+        "CASE WHEN flag THEN 1 ELSE 0 END",
+        ("flag",),
+    )
+    for expr, agg, why in (
+        ("amount", "median", "no aggregation 'median'"),
+        ("event_id", "sum", "a sum over the key event_id"),
+        ("flag", "sum", "a sum over flag, of type boolean"),
+        ("note", "average", "a average over note, of type varchar(500)"),
+        ("note", "max", "a max over note, of type varchar(500)"),
+        ("payload", "count", "'payload' reads payload, of type json"),
+        ("gone", "sum", "'gone' reads gone, which events does not have"),
+        ("orders.amount", "sum", "'orders.amount' reads another table"),
+        ("(SELECT 1)", "sum", "'(SELECT 1)' is not a row-level expression"),
+        ("SUM(amount)", "sum", "'SUM(amount)' is not a row-level expression"),
+        ("AGG(amount)", "sum", "'AGG(amount)' is not a row-level expression"),
+        ("amount +", "sum", "'amount +' does not parse"),
+        ("1", "count", "a count of '1' reads no column"),
+    ):
+        assert made(expr, agg) == why
+
+
+def test_an_expression_the_compiler_could_not_take_is_left_out() -> None:
+    table = _table(LINES)
+    long = " + ".join(["quantity"] * g.MAX_EXPRESSION_NODES)
+    refused = g.measure_expression(long, "sum", table)
+    assert isinstance(refused, str) and "more than 500" in refused
+    assert g.derived_expression(long, ["quantity"]) is None
+
+
+# -- the date metrics are reported by -------------------------------------------------------
+
+
+def test_the_event_time_is_the_time_among_several_dates() -> None:
+    orders = _table("sales_orders")
     schema = _with(
         "sales_orders",
         wwi_schema(),
         event_time="shipped",
-        columns=(
-            *next(t for t in wwi_schema().tables if t.name == "sales_orders").columns,
-            C("shipped", "timestamp(6)", "Shipped At"),
-        ),
+        columns=(*orders.columns, C("shipped", "timestamp(6)", "Shipped At")),
     )
+    generated = g.generate(schema, ask=FakeModel())
 
-    models = _by_feature_group(_document(g.generate(schema, ask=FakeModel())))
+    found = _datasets(generated)["sales_orders"]
+    assert found["meta"]["ontology"] == {
+        "proposed": True,
+        "time": "shipped",
+        "time_reason": "it is the feature group's event time",
+    }
+    # It is a name, and no calculation stands for it.
+    assert set(_exprs(found)) == {"order_count"}
+    assert generated.reported_by() == {
+        "sales_customers": "account_opened",
+        # A dataset without a date of its own is reported by its parent's.
+        LINES: "sales_orders.order_date",
+        "sales_orders": "shipped",
+    }
 
-    assert models["sales_orders"]["defaults"] == {"agg_time_dimension": "shipped_at"}
 
-
-def test_a_table_with_two_dated_parents_takes_the_time_the_model_chose() -> None:
-    """Plan Q23: the model picks, and compile records why."""
-    schema = wwi_schema()
+def test_the_model_chooses_between_dates_and_the_file_records_why() -> None:
+    lines = _table(LINES)
     shipments = g.SourceTable(
         "sales_shipments",
         1,
@@ -264,200 +398,128 @@ def test_a_table_with_two_dated_parents_takes_the_time_the_model_chose() -> None
         primary_key=("shipment_id",),
         term="Shipment",
     )
-    lines = next(t for t in schema.tables if t.name == "sales_order_lines")
-    schema = replace(
-        _with(
-            "sales_order_lines",
-            schema,
-            columns=(*lines.columns, C("shipment_id", "int")),
-        ),
-        tables=(
-            *_with(
-                "sales_order_lines",
-                schema,
-                columns=(*lines.columns, C("shipment_id", "int")),
-            ).tables,
-            shipments,
-        ),
-        joins=(
+    schema = _with(
+        LINES, wwi_schema(), columns=(*lines.columns, C("shipment_id", "int"))
+    )
+    schema = g.Schema(
+        (*schema.tables, shipments),
+        (
             *schema.joins,
-            g.Join(
-                "sales_order_lines", "shipment_id", "sales_shipments", "shipment_id"
-            ),
+            g.Join(LINES, "shipment_id", "sales_shipments", "shipment_id"),
         ),
     )
     model = wwi_model()
-    model.tables["sales_order_lines"] = model.tables["sales_order_lines"].model_copy(
-        update={
-            "time": "shipment__shipped_on",
-            "time_reason": "Revenue is booked when a line ships.",
-        }
+    reason = "Revenue is booked when a line ships."
+    model.tables[LINES] = model.tables[LINES].model_copy(
+        update={"time": "shipment.shipped_on", "time_reason": reason}
     )
 
     generated = g.generate(schema, ask=model)
-    found = _by_feature_group(_document(generated))["sales_order_lines"]
+    found = _datasets(generated)[LINES]
 
-    assert _measures(found)["revenue"]["agg_time_dimension"] == "shipment__shipped_on"
-    assert found["config"]["meta"]["ontology"] == {
+    assert found["meta"]["ontology"] == {
         "proposed": True,
-        "time": "shipment__shipped_on",
-        "time_reason": "Revenue is booked when a line ships.",
+        "time": "shipment.shipped_on",
+        "time_reason": reason,
     }
-    assert (
-        "sales_order_lines aggregates by shipment__shipped_on: Revenue is booked "
-        "when a line ships." in generated.report
-    )
+    assert f"{LINES} is reported by shipment.shipped_on: {reason}" in generated.report
+
+    # The choice is kept, and the model not asked for it again.
+    again = FakeModel()
+    kept = g.generate(schema, ask=again, previous=g.Previous.parse(generated.render()))
+    assert again.asked == []
+    assert kept.render() == generated.render()
 
 
-def test_dimensions_and_measures_follow_the_trino_types() -> None:
-    table = g.SourceTable(
-        "events",
-        2,
-        (
-            C("event_id", "bigint"),
-            C("payload", "json"),
-            C("tags", "array<string>"),
-            C("at_time", "time(0)"),
-            C("happened", "timestamp(0) with time zone"),
-            C("day", "date"),
-            C("year_opened", "date"),
-            C("flag", "boolean"),
-            C("amount", "decimal(18,4)"),
-            C("note", "varchar(500)"),
-            C("blob", "varbinary"),
-        ),
-        primary_key=("event_id",),
-    )
-    model = FakeModel(
-        tables={
-            "events": g.TableProposal(
-                measures=[
-                    measure("amount_total", "sum", "amount"),
-                    measure("latest", "max", "happened"),
-                    measure("flags", "sum", "flag"),
-                    measure("ids", "sum", "event_id"),
-                    measure("payloads", "count", "payload"),
-                ],
-                time="day_value",
-                time_reason="The business day.",
-            )
-        }
-    )
-
-    generated = g.generate(g.Schema((table,)), ask=model)
-    [found] = _document(generated)["semantic_models"]
-
-    assert {(d["name"], d["type"]) for d in found["dimensions"]} == {
-        ("at_time", "categorical"),
-        ("happened", "time"),
-        ("day_value", "time"),
-        ("year_opened", "time"),
-        ("flag", "categorical"),
-        ("amount", "categorical"),
-        ("note", "categorical"),
-        ("blob", "categorical"),
-    }
-    assert all(
-        d["type_params"] == {"time_granularity": "day"}
-        for d in found["dimensions"]
-        if d["type"] == "time"
-    )
-    assert found["defaults"] == {"agg_time_dimension": "day_value"}
-    assert sorted(_measures(found)) == ["amount_total", "event_count", "latest"]
-    report = "\n".join(generated.report)
-    assert g.measure_expression("year_opened", "sum", table) == (
-        "a sum over year_opened, of type date"
-    )
-    assert g.measure_expression("note", "average", table) == (
-        "a average over note, of type varchar(500)"
-    )
-    assert g.measure_expression("amount * 2", "median", table) == (
-        "no aggregation 'median'"
-    )
-    assert g.measure_expression("(SELECT 1)", "sum", table) == (
-        "'(SELECT 1)' is not a row-level expression"
-    )
-    for refused in (
-        "events.flags left out: a sum over flag, of type boolean",
-        "events.ids left out: a sum over the key event_id",
-        "events.payloads left out: 'payload' reads payload, of type json",
-        "events.payload has no dimension",
-        "events.tags has no dimension",
-    ):
-        assert refused in report
+# -- names ----------------------------------------------------------------------------------------
 
 
-def test_names_follow_the_layers_rules() -> None:
+def test_names_are_ones_the_layer_accepts_and_no_one_else_has() -> None:
     tables = (
         g.SourceTable(
             "2024 Sales",
             3,
-            (
-                C("id", "int"),
-                C("value", "double", "Value"),
-                C("month", "int"),
-                C("select", "string"),
-                C("Order", "string", "Order"),
-            ),
+            (C("id", "int"), C("value", "double", "Value")),
             primary_key=("id",),
         ),
         g.SourceTable(
-            "refunds",
-            1,
-            (C("id", "int"), C("value", "double")),
-            primary_key=("id",),
+            "refunds", 1, (C("id", "int"), C("value", "double")), primary_key=("id",)
         ),
+        g.SourceTable("by_day", 1, (C("id", "int"),), primary_key=("id",)),
     )
     taken = g.reserved(
         {
-            "models/mine.yml": "semantic_models:\n  - name: refunds\n"
-            "    entities: [{name: refund, type: primary}]\nmetrics:\n"
-            "  - name: f_2024_sales_count\n    label: Mine\n"
+            "models/mine.yml": (
+                "knowledge:\n  datasets:\n"
+                "    - {name: refunds, source: \"ref('other')\"}\n"
+                "    - name: f_2024_sales\n"
+                "      calculations: [{name: f_2024_sales_count, expr: COUNT(*)}]\n"
+                "  constellations: [{name: sales}]\n"
+            ),
+            "models/drafted/broken.yml": "knowledge: [",
+            "reports/by_day.sql": "",
         }
     )
 
     generated = g.generate(g.Schema(tables), reserved_names=taken)
-    models = {m["name"]: m for m in _document(generated)["semantic_models"]}
+    found = _datasets(generated)
 
-    # Another file has a semantic model refunds.
-    assert set(models) == {"f_2024_sales", "refunds_v1"}
-    sales = models["f_2024_sales"]
-    assert _elements(sales, "entities") == {("f_2024_sales", "primary", "id")}
-    assert _elements(sales, "dimensions") == {
-        ("value", "categorical", '"value"'),
-        ("month_value", "categorical", '"month"'),
-        ("select_value", "categorical", '"select"'),
-        ("order", "categorical", '"Order"'),
-    }
-    metrics = {m["name"] for m in _document(generated)["metrics"]}
-    # A metric name another file has is taken under the model's name.
-    assert "f_2024_sales_f_2024_sales_count" in metrics
-    # The other table's model and key take names no other file has.
-    assert model_primary(models["refunds_v1"]) == "refunds_v1"
-    # The two models' value dimensions share a name: their primary entities
-    # differ, and both are categorical.
-    assert ("value", "categorical", '"value"') in _elements(
-        models["refunds_v1"], "dimensions"
+    # Another file has a dataset refunds and a saved query by_day.
+    assert set(found) == {"f_2024_sales", "refunds_v1", "by_day_v1"}
+    assert taken.tables == {"refunds", "sales", "by_day"}
+    # A drafted metric of the dataset keeps its name.
+    assert set(_exprs(found["f_2024_sales"])) == {"distinct_f_2024_sales_count"}
+    for name, dataset in found.items():
+        assert valid_name(name)
+        assert all(valid_name(c["name"]) for c in dataset["calculations"])
+
+
+def test_a_metric_never_takes_a_features_name() -> None:
+    model = FakeModel(
+        tables={
+            "sales_products": g.TableProposal(
+                measures=[measure("stock_on_hand", "sum", "stock_on_hand")],
+                time=None,
+                time_reason=None,
+            )
+        }
     )
+    found = _datasets(g.generate(wwi_schema(), ask=model))["sales_products"]
+    assert _exprs(found)["total_stock_on_hand"] == "SUM(stock_on_hand)"
 
 
-def test_a_name_kept_from_the_previous_file_stays_and_the_model_is_not_asked_again() -> (
+def test_two_metrics_of_one_name_are_told_apart_without_their_tables() -> None:
+    model = wwi_model()
+    model.tables[LINES].measures.append(measure("revenue", "average", "unit_price"))
+    model.tables[LINES].measures.append(measure("revenue", "average", "quantity"))
+
+    found = _exprs(_datasets(g.generate(wwi_schema(), ask=model))[LINES])
+
+    assert found["revenue"] == "SUM(quantity * unit_price)"
+    assert found["average_revenue"] == "AVG(unit_price)"
+    assert found["average_revenue_2"] == "AVG(quantity)"
+
+
+# -- what a stored file defined ------------------------------------------------------------------------
+
+
+def test_what_the_previous_file_defined_stays_and_the_model_is_not_asked_again() -> (
     None
 ):
     first = g.generate(wwi_schema(), ask=wwi_model())
-    previous = g.Previous.parse(first.render())
     again = FakeModel()
 
-    second = g.generate(wwi_schema(), ask=again, previous=previous)
+    second = g.generate(
+        wwi_schema(), ask=again, previous=g.Previous.parse(first.render())
+    )
 
     assert again.asked == []
     assert second.render() == first.render()
 
 
-def test_a_feature_group_added_since_takes_no_name_a_kept_model_had() -> None:
-    first = _document(g.generate(wwi_schema(), ask=wwi_model()))
-    previous = g.Previous.parse(yaml.safe_dump(first, sort_keys=False))
-    cities = next(t for t in wwi_schema().tables if t.name == "sales_cities")
+def test_a_feature_group_added_since_takes_no_name_a_kept_dataset_had() -> None:
+    first = g.generate(wwi_schema(), ask=wwi_model())
+    cities = _table("sales_cities")
     # A second mount of sales_cities, without a column; it sorts first.
     renamed = replace(
         cities,
@@ -466,119 +528,164 @@ def test_a_feature_group_added_since_takes_no_name_a_kept_model_had() -> None:
     )
     schema = replace(wwi_schema(), tables=(renamed, *wwi_schema().tables))
 
-    second = _document(g.generate(schema, ask=wwi_model(), previous=previous))
+    second = g.generate(
+        schema, ask=wwi_model(), previous=g.Previous.parse(first.render())
+    )
 
-    models = _by_feature_group(second)
-    for group, kept in _by_feature_group(first).items():
-        assert _elements(models[group], "entities") == _elements(kept, "entities")
-        assert _elements(models[group], "dimensions") == _elements(kept, "dimensions")
-        assert set(_measures(models[group])) == set(_measures(kept))
-    assert {m["name"] for m in first["metrics"]} <= {
-        m["name"] for m in second["metrics"]
+    found = _datasets(second)
+    assert {name: found[name] for name in _datasets(first)} == _datasets(first)
+    assert set(_exprs(found["cities_renamed"])) == {"city_count"}
+
+
+def test_a_stored_metric_of_a_feature_that_is_gone_is_left_out() -> None:
+    first = g.generate(wwi_schema(), ask=wwi_model())
+    lines = _table(LINES)
+    schema = _with(
+        LINES,
+        wwi_schema(),
+        columns=tuple(c for c in lines.columns if c.name != "unit_price"),
+    )
+    second = g.generate(
+        schema, ask=FakeModel(), previous=g.Previous.parse(first.render())
+    )
+    assert set(_exprs(_datasets(second)[LINES])) == {
+        "order_line_count",
+        "units",
     }
-    assert set(_measures(models["cities_renamed"])) == {"cities_renamed_city_count"}
+    assert any(
+        f"metric {LINES}.average_unit_price left out" in x for x in second.report
+    )
 
 
-def test_a_refused_element_is_left_out_with_what_reads_it() -> None:
+@pytest.mark.parametrize("text", [None, "", "knowledge: [", "a: 1", "knowledge: 3"])
+def test_a_file_that_is_no_generated_one_defined_nothing(text: str | None) -> None:
+    assert g.Previous.parse(text).datasets == {}
+
+
+# -- the certified questions ------------------------------------------------------------------------------
+
+
+def _question(name: str, *metrics: str, **more: Any) -> Suggestion:
+    more.setdefault("table", LINES)
+    return Suggestion(name, f"{name}?", metrics, certified=True, **more)
+
+
+def test_a_certified_question_is_carried_as_a_saved_query_file() -> None:
     generated = g.generate(
         wwi_schema(),
         ask=wwi_model(),
         saved_queries=[
-            saved_query(
-                Suggestion(
-                    "by_status",
-                    "Orders by status?",
-                    ("order_count",),
-                    group_by=("order__status",),
-                )
-            ),
-            saved_query(Suggestion("revenue", "Revenue?", ("revenue",))),
+            _question("by_category", "revenue", group_by=("product.category",)),
+            _question("by_profit", "profit"),
+            _question("sales_orders", "revenue"),
+            _question("mine", "revenue"),
+        ],
+        reserved_names=g.Reserved(tables={"mine"}),
+        system="wwi",
+    )
+
+    files = generated.files()
+    assert list(files) == [g.GENERATED, "models/saved/by_category.sql"]
+    header, sql = files["models/saved/by_category.sql"].splitlines()
+    assert "label='by_category?'" in header and "'system': 'wwi'" in header
+    assert sql == (
+        "SELECT product.category AS category, AGG(revenue) AS revenue "
+        f"FROM {LINES} GROUP BY 1"
+    )
+    assert [line for line in generated.report if line.startswith("saved query")] == [
+        f"saved query by_profit left out: {LINES} has no metric profit",
+        "saved query sales_orders left out: its name is taken",
+        "saved query mine left out: its name is taken",
+    ]
+
+
+# -- what the layer refuses ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def carried() -> g.Generated:
+    return g.generate(
+        wwi_schema(),
+        ask=wwi_model(),
+        saved_queries=[
+            _question("by_status", "units", group_by=("sales_orders.status",)),
+            _question("by_month", "units", group_by=("sales_orders.order_date:month",)),
+            _question("price", "average_unit_price"),
+            _question("by_product", "units", where=("product.category = 'A'",)),
+            _question("orders", "order_count", table="sales_orders"),
         ],
     )
 
-    assert generated.drop("semantic_model:sales_orders", "RELATION: no catalog")
-    names = {m.name for m in generated.metrics}
-    assert "order_count" not in names and "revenue_per_order" not in names
-    lines = generated.model("sales_order_lines")
-    assert lines is not None
-    assert "order" not in {e.name for e in lines.entities}
-    assert all(m.agg_time is None for m in lines.measures)
-    assert [q["name"] for q in generated.saved_queries] == ["revenue"]
-    assert generated.drop("metric:revenue", "UNSUPPORTED")
-    assert generated.saved_queries == []
-    assert not generated.drop("metric:nothing", "no such")
-    assert not generated.drop("time_spine:day", "not ours")
-    assert generated.drop("semantic_model:sales_products.dimension:category", "EXPR")
-    assert "category" not in {
-        d.name
-        for d in (
-            generated.model("sales_products") or g.Model("", wwi_schema().tables[0])
-        ).dimensions
-    }
-    assert (
-        "semantic model sales_orders left out: RELATION: no catalog" in generated.report
-    )
+
+def _saved(generated: g.Generated) -> set[str]:
+    return {question.name for question, _ in generated.saved_queries}
 
 
-def test_a_ratio_or_derived_metric_must_read_defined_metrics() -> None:
-    model = wwi_model()
-    model.metrics = g.MetricProposals(
-        metrics=[
-            g.ProposedMetric(
-                name="margin",
-                label="Margin",
-                description="Revenue less units.",
-                kind="derived",
-                numerator=None,
-                denominator=None,
-                expr="revenue - units",
-                metrics=["revenue", "units"],
-            ),
-            g.ProposedMetric(
-                name="bad",
-                label="Bad",
-                description="Reads a metric that does not exist.",
-                kind="ratio",
-                numerator="revenue",
-                denominator="profit",
-                expr=None,
-                metrics=[],
-            ),
-            g.ProposedMetric(
-                name="sql",
-                label="SQL",
-                description="A function call.",
-                kind="derived",
-                numerator=None,
-                denominator=None,
-                expr="abs(revenue)",
-                metrics=["revenue"],
-            ),
-        ]
-    )
+def test_a_refused_dataset_goes_with_what_reaches_it(carried: g.Generated) -> None:
+    assert carried.drop("dataset:sales_orders", "RELATION: no feature group")
 
-    generated = g.generate(wwi_schema(), ask=model)
-    metrics = {m["name"]: m for m in _document(generated)["metrics"]}
-
-    assert metrics["margin"]["type_params"] == {
-        "expr": "revenue - units",
-        "metrics": [{"name": "revenue"}, {"name": "units"}],
-    }
-    assert "bad" not in metrics and "sql" not in metrics
+    found = _datasets(carried)
+    assert "sales_orders" not in found
+    assert [r["name"] for r in found[LINES]["relationships"]] == ["product"]
+    # Its date was the order's.
+    assert found[LINES]["meta"]["ontology"] == {"proposed": True}
+    assert LINES not in carried.reported_by()
+    assert _saved(carried) == {"price", "by_product"}
+    assert "dataset sales_orders left out: RELATION: no feature group" in carried.report
 
 
-def test_without_a_model_the_project_still_counts_every_key() -> None:
-    generated = g.generate(wwi_schema())
-
-    assert {m.name for m in generated.metrics} == {
-        "city_count",
-        "account_count",
-        "customer_count",
+def test_a_refused_metric_goes_with_what_reads_it(carried: g.Generated) -> None:
+    assert carried.drop(f"calculation:{LINES}.revenue", "EXPR: no")
+    assert set(_exprs(_datasets(carried)[LINES])) == {
         "order_line_count",
-        "order_count",
-        "product_count",
-        "state_province_count",
+        "units",
     }
+    assert "price" not in _saved(carried)
+    assert f"metric {LINES}.average_unit_price left out: it reads {LINES}.revenue" in (
+        carried.report
+    )
+
+
+def test_a_refused_relationship_goes_with_the_paths_over_it(
+    carried: g.Generated,
+) -> None:
+    assert carried.drop(f"relationship:{LINES}.product", "REFERENCE: no")
+    assert [r["name"] for r in _datasets(carried)[LINES]["relationships"]] == [
+        "sales_orders"
+    ]
+    assert "by_product" not in _saved(carried) and "by_status" in _saved(carried)
+
+
+def test_a_refused_saved_query_goes_alone(carried: g.Generated) -> None:
+    before = _datasets(carried)
+    assert carried.drop("saved_query:by_month", "SAVED_QUERY: no")
+    assert "by_month" not in _saved(carried)
+    assert "models/saved/by_month.sql" not in carried.files()
+    assert _datasets(carried) == before
+
+
+@pytest.mark.parametrize(
+    "element",
+    [
+        "metric:sales.paid",
+        "dataset:gone",
+        "calculation:gone.revenue",
+        f"calculation:{LINES}.gone",
+        f"relationship:{LINES}.gone",
+        "saved_query:gone",
+        "entity:customer",
+        "",
+    ],
+)
+def test_an_element_the_generator_did_not_write_drops_nothing(
+    carried: g.Generated, element: str
+) -> None:
+    before = carried.files()
+    assert not carried.drop(element, "no")
+    assert carried.files() == before
+
+
+# -- the schema ------------------------------------------------------------------------------------------------
 
 
 def test_the_schema_is_read_from_the_graph() -> None:

@@ -21,7 +21,7 @@ from auto_ontology.retrieval.semantic_chat import plan
 
 #: The state of a suggestion a member rejected: its query answers nothing.
 _REJECTED = "rejected"
-_REQUEST_KEYS = ("metrics", "group_by", "where", "order_by", "limit")
+_REQUEST_KEYS = ("table", "metrics", "group_by", "where", "order_by", "limit")
 
 
 def _words(text: Any) -> str:

@@ -610,7 +610,7 @@ RENDERERS: dict[str, Renderer] = {
         Renderer(COLUMN_ATTRIBUTE, SEMANTIC, 1, _column_attributes),
         Renderer(TABLE, DATA, 1, _tables),
         Renderer(COLUMN, DATA, 1, _columns),
-        Renderer(CUSTOM_ANALYSIS, SEMANTIC, 1, _custom_analyses),
+        Renderer(CUSTOM_ANALYSIS, SEMANTIC, 2, _custom_analyses),
         Renderer(METRIC, SEMANTIC, 1, _metrics),
         Renderer(ACRONYM, SEMANTIC, 1, _acronyms),
     )

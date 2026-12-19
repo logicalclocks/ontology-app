@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type FC, type ReactNode, useMemo } from 'react';
+
+import { labelChart, labelKpis, useColumnLabels } from '@/lib/columnLabels';
 import { parseCarouselSpec, parseChartSpec, parseKpiSpec } from './parse';
 import { degenerateKpis, normalizeChart } from './normalize';
 import { ResultChart } from './ResultChart';
@@ -14,19 +16,25 @@ import { ChartKpiCard } from './ChartKpi';
  * near-constant metric), which renders as a KPI card instead. A KPI-only block
  * renders as a card. Anything malformed falls back to the raw block.
  * Without `dataToggle` a chart offers no "Show data" table of its own, only
- * the CSV export.
+ * the CSV export. Its columns are named as the {@link ColumnLabels} around it
+ * call them.
  */
 export const ChartBlock: FC<{ raw: string; fallback?: ReactNode; dataToggle?: boolean }> = ({
 	raw,
 	fallback = null,
 	dataToggle = true,
 }) => {
+	const labels = useColumnLabels();
 	return useMemo<ReactNode>(() => {
 		const carousel = parseCarouselSpec(raw);
-		if (carousel) return <ResultChartCarousel spec={carousel} dataToggle={dataToggle} />;
+		if (carousel) {
+			const charts = carousel.charts.map((chart) => labelChart(chart, labels));
+			return <ResultChartCarousel spec={{ ...carousel, charts }} dataToggle={dataToggle} />;
+		}
 
-		const spec = parseChartSpec(raw);
-		if (spec) {
+		const parsed = parseChartSpec(raw);
+		if (parsed) {
+			const spec = labelChart(parsed, labels);
 			const kpis = degenerateKpis(spec);
 			if (kpis)
 				return <ChartKpiCard title={spec.title} subtitle={spec.subtitle} kpis={kpis} />;
@@ -42,10 +50,10 @@ export const ChartBlock: FC<{ raw: string; fallback?: ReactNode; dataToggle?: bo
 				<ChartKpiCard
 					title={kpiOnly.title}
 					subtitle={kpiOnly.subtitle}
-					kpis={kpiOnly.kpis}
+					kpis={labelKpis(kpiOnly.kpis, labels)}
 				/>
 			);
 
 		return fallback;
-	}, [raw, fallback, dataToggle]);
+	}, [raw, fallback, dataToggle, labels]);
 };

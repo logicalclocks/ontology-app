@@ -26,6 +26,7 @@ from auto_ontology.server.chat import conversation_dal
 from auto_ontology.server.chat import router as chat
 from auto_ontology.server.chat import sources, worker
 from auto_ontology.server.chat.tests.test_sources_routes import KEY, _signed
+from auto_ontology.server.chat.tests.test_sources_routes import _asking as _sent_by
 from auto_ontology.server.conversations import router as conversations
 from auto_ontology.server.models import SourceModels
 
@@ -134,7 +135,7 @@ def _asking(client: TestClient, conversation_id: str) -> Callable[[], Any]:
                     "question": "How many orders?",
                     "conversation_id": conversation_id,
                 },
-                headers=_signed(ASKER),
+                headers=_sent_by(ASKER),
             )
         )
 
@@ -196,7 +197,7 @@ def test_a_stopped_question_kills_its_worker_and_keeps_no_answer(
     asked = client.post(
         "/api/chat/completions",
         json={"question": "How many orders?", "conversation_id": conversation_id},
-        headers=_signed(ASKER),
+        headers=_sent_by(ASKER),
     )
     assert asked.status_code == 200, asked.text
     assert "result" in [event["type"] for event in _events(asked.text)]
@@ -310,7 +311,7 @@ def test_a_stop_marks_its_own_question_when_another_is_kept_before_the_mark(
     other_tab = client.post(
         "/api/chat/completions",
         json={"question": "Which orders shipped?", "conversation_id": conversation_id},
-        headers=_signed(ASKER),
+        headers=_sent_by(ASKER),
     )
     asked.set()
     stopping.join(WAIT_S)

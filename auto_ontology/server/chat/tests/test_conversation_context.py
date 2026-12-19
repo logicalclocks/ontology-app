@@ -31,15 +31,19 @@ from auto_ontology.server.models import SourceModels
 
 KEY = "app-secret"
 MEMBER = "scientist"
-BY_STATUS = {"metrics": ["order_count"], "group_by": ["order__status"]}
+BY_STATUS = {
+    "table": "sales_orders",
+    "metrics": ["order_count"],
+    "group_by": ["status"],
+}
 ROWS = [
-    {"order__status": "Delivered", "order_count": 930},
-    {"order__status": "Shipped", "order_count": 300},
+    {"status": "Delivered", "order_count": 930},
+    {"status": "Shipped", "order_count": 300},
 ]
 SPEC = {
     "type": "bar",
     "title": "Orders by status",
-    "x": {"key": "order__status", "label": "order__status"},
+    "x": {"key": "status", "label": "status"},
     "y": {"label": "order_count", "format": "compact"},
     "series": [{"key": "order_count", "label": "order_count", "color": "green"}],
     "data": ROWS,
@@ -56,6 +60,11 @@ def _signed(username: str) -> dict[str, str]:
         "X-Hopsworks-User-Time": str(now),
         "X-Hopsworks-User-Signature": signature,
     }
+
+
+def _asking(username: str) -> dict[str, str]:
+    """What Hopsworks sends with a question of ``username``."""
+    return {**_signed(username), authz.TOKEN_HEADER: f"token-of-{username}"}
 
 
 class Worker:
@@ -141,7 +150,7 @@ def test_the_router_hands_the_worker_the_conversation_with_what_it_showed(
     response = client.post(
         "/api/chat/completions",
         json={"question": "graph this", "conversation_id": str(conversation_id)},
-        headers=_signed(MEMBER),
+        headers=_asking(MEMBER),
     )
 
     assert response.status_code == 200
@@ -156,7 +165,7 @@ def test_the_router_hands_the_worker_the_conversation_with_what_it_showed(
             "message_id": message_id,
             "shown": {
                 "shown": "bar",
-                "columns": ["order__status", "order_count"],
+                "columns": ["status", "order_count"],
                 "rows": ROWS,
                 "title": "Orders by status",
             },
@@ -168,7 +177,7 @@ def test_a_question_outside_a_conversation_has_no_history(client: TestClient) ->
     response = client.post(
         "/api/chat/completions",
         json={"question": "graph this"},
-        headers=_signed(MEMBER),
+        headers=_asking(MEMBER),
     )
 
     assert response.status_code == 200
@@ -329,7 +338,7 @@ def test_a_graph_answer_is_kept_as_its_table_and_handed_back_with_its_query(
             "question": "and the next page?",
             "conversation_id": str(conversation_id),
         },
-        headers=_signed(MEMBER),
+        headers=_asking(MEMBER),
     )
 
     assert charted == []
@@ -342,7 +351,7 @@ def test_a_graph_answer_is_kept_as_its_table_and_handed_back_with_its_query(
             "question": "List the processes",
             "response": "There are 2 processes:",
             "sql_code": None,
-            "semantic_query": {"kind": "graph", "graph": GRAPH},
+            "semantic_query": {"kind": "graph", "graph": GRAPH, "cut": False},
             "message_id": message_id,
             "shown": {
                 "shown": "table",

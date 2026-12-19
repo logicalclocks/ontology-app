@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from auto_ontology.agent import link
+from auto_ontology.server.agent_chat import turns
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ def stop() -> None:
         _key = None
         _system = None
         _found = None
+    turns.forget()
 
 
 def _lookup(deployment: str) -> ChatApp | None:

@@ -165,7 +165,7 @@
 	"settings.sources.changedToast": "The tables of {name} were changed.",
 	"settings.sources.consequences.again": "Adding them again later ingests them as new tables: certifications and tags set by hand do not come back.",
 	"settings.sources.consequences.hopsworks": "Nothing is deleted in Hopsworks: the feature groups, the data source and its Trino catalog stay.",
-	"settings.sources.consequences.semantic": "The compile job that follows the ingest publishes the semantic layer's generated definitions again without these tables, so their semantic models and the generated metrics that read them are no longer served. While semantic compilation is switched off, the semantic layer keeps serving them. Metrics that members drafted or wrote are not changed.",
+	"settings.sources.consequences.semantic": "The compile job that follows the ingest publishes the semantic layer's generated definitions again without these tables, so their datasets and the generated metrics that read them are no longer served. While semantic compilation is switched off, the semantic layer keeps serving them. Metrics that members drafted or wrote are not changed.",
 	"settings.sources.dataSource": "Data source {name}: {tables}",
 	"settings.sources.dataSourceInDatabase": "Data source {name}, database {database}: {tables}",
 	"settings.sources.database": "Database",

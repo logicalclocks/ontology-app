@@ -13,17 +13,23 @@ import hmac
 import os
 import time
 import uuid
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from auto_ontology.server.models import SourceSemanticQuery
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from auto_ontology.dal import custom_analyses as ca
 from auto_ontology.hopsworks import identity
+from auto_ontology.hopsworks.semantic_project import Project
+from auto_ontology.hopsworks.tests.semantic_fakes import (
+    FakeSemanticLayerError,
+    FakeSemanticProject,
+    serving_wwi,
+)
+from auto_ontology.retrieval.semantic_chat import chat as chat_module
+from auto_ontology.retrieval.semantic_chat.chat import SemanticChat
 from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.custom_analyses import router as module
 from auto_ontology.store import history
@@ -31,8 +37,7 @@ from auto_ontology.store import lease as leases
 from auto_ontology.store.testing import AppGraph
 
 KEY = "app-secret"
-SYSTEM = "sales-ontology"
-SEMANTIC_PROJECT = "sales_ontology"
+TOKEN = "token-of-scientist"
 
 
 def _signed(username: str) -> dict[str, str]:
@@ -66,26 +71,6 @@ class Jobs:
         return self.result
 
 
-class Project:
-    def __init__(
-        self, rows: list[dict[str, Any]] | Exception, build: int | None = 7
-    ) -> None:
-        self.rows = rows
-        self.build = build
-        self.asked: list[dict[str, Any]] = []
-
-    def query(self, **request: Any) -> list[dict[str, Any]]:
-        self.asked.append(request)
-        if isinstance(self.rows, Exception):
-            raise self.rows
-        return self.rows
-
-    def serving(self) -> SimpleNamespace:
-        if self.build is None:
-            raise RuntimeError("no valid build")
-        return SimpleNamespace(build_id=self.build, stale=False)
-
-
 @pytest.fixture(autouse=True)
 def require_store() -> None:
     if not os.environ.get("MYSQL_USER"):
@@ -116,22 +101,16 @@ def vectors(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 
 
 @pytest.fixture
-def projects(monkeypatch: pytest.MonkeyPatch) -> dict[str, Project]:
-    from auto_ontology.hopsworks import client, config
+def project(monkeypatch: pytest.MonkeyPatch) -> FakeSemanticProject:
+    """The system's semantic project, which the app's chat without a model
+    asks."""
+    from auto_ontology.server.dashboard import service
 
-    found: dict[str, Project] = {}
-    layer = SimpleNamespace(get_project=found.get)
-    monkeypatch.setattr(
-        client, "login", lambda: SimpleNamespace(get_semantic_layer_api=lambda: layer)
-    )
-    monkeypatch.setattr(
-        config,
-        "load",
-        lambda: SimpleNamespace(
-            name=SYSTEM, semantic_project=SimpleNamespace(name=SEMANTIC_PROJECT)
-        ),
-    )
-    return found
+    fake = serving_wwi()
+    fake.calls.clear()
+    the_chat = SemanticChat(open_project=lambda: Project(fake), write=None, cite=None)
+    monkeypatch.setattr(service, "chat", lambda: the_chat)
+    return fake
 
 
 @pytest.fixture
@@ -154,8 +133,9 @@ def _suggest(database: str, name: str = "by_country") -> dict[str, Any]:
             "database": database,
             "name": name,
             "question": "Revenue by country?",
-            "metrics": ["total_revenue"],
-            "group_by": ["customer_id__country"],
+            "table": "sales_order_lines",
+            "metrics": ["revenue"],
+            "group_by": ["sales_orders.customer.category"],
             "where": [],
             "order_by": [],
             "limit": None,
@@ -270,76 +250,100 @@ def test_only_a_suggestion_is_certified(
     assert (jobs.started, vectors) == ([], [])
 
 
-def test_running_one_returns_its_saved_querys_rows(
-    client: TestClient, database: str, projects: dict[str, Project], monkeypatch
+def _run(client: TestClient, analysis_id: str, token: str | None = TOKEN) -> Any:
+    headers = _signed(SCIENTIST) | ({authz.TOKEN_HEADER: token} if token else {})
+    return client.post(f"/api/custom-analyses/{analysis_id}/run", headers=headers)
+
+
+def test_running_one_runs_its_query_as_the_caller_and_returns_its_rows(
+    client: TestClient,
+    database: str,
+    project: FakeSemanticProject,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(module, "MAX_ROWS", 2)
     row = _suggest(database)
-    name = SEMANTIC_PROJECT
-    project = projects[name] = Project(
-        [{"country": "SE", "total_revenue": 3}, {"country": "DE", "total_revenue": 2}]
-        + [{"country": "FR", "total_revenue": 1}]
-    )
+    rows = [
+        {"category": name, "revenue": n}
+        for name, n in (("Novelty Shop", 3), ("Corporate", 2), ("Gift Store", 1))
+    ]
+    project.rows = lambda statement: rows
+    monkeypatch.setattr(chat_module, "MAX_ROWS", 2)
 
-    response = client.post(
-        f"/api/custom-analyses/{row['id']}/run", headers=_signed(SCIENTIST)
-    )
+    response = _run(client, row["id"])
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
+    sent = (
+        "SELECT sales_orders.customer.category AS category, "
+        "AGG(revenue) AS revenue FROM sales_order_lines GROUP BY 1"
+    )
+    assert project.gateway_calls() == [
+        ("catalog", TOKEN),
+        ("sql", TOKEN, sent),
+        ("execute", TOKEN, sent),
+    ]
     data = response.json()["data"]
     sources = data.pop("sources")
     assert data == {
-        "semantic_project": name,
+        "semantic_project": "sales_ontology_p3",
         "saved_query": "by_country",
-        "columns": ["country", "total_revenue"],
-        "rows": [
-            {"country": "SE", "total_revenue": 3},
-            {"country": "DE", "total_revenue": 2},
-        ],
+        "columns": ["category", "revenue"],
+        "rows": rows[:2],
         "truncated": True,
     }
-    assert project.asked == [{"saved_query": "by_country", "dataframe_type": "python"}]
     assert sources["question"] == "Revenue by country?"
-    assert sources["semantic_query"] == SourceSemanticQuery(
-        project=name, saved_query="by_country", build=7
-    ).model_dump(mode="json")
+    asked = sources["semantic_query"]
+    assert (asked["project"], asked["saved_query"], asked["build"]) == (
+        "sales_ontology_p3",
+        "by_country",
+        100,
+    )
+    assert (asked["statement"], asked["sql"]) == (sent, f"/* compiled */ {sent}")
+    assert asked["request"]["table"] == "sales_order_lines"
     assert "statements" not in sources and "analyses_used" not in sources
     assert set(sources["models"].values()) == {None}
     assert sources["started_at"] <= sources["finished_at"]
 
 
-def test_a_run_whose_build_cannot_be_read_still_names_its_project(
-    client: TestClient, database: str, projects: dict[str, Project]
+def test_rows_the_gateways_row_cap_cut_are_told_as_truncated(
+    client: TestClient, database: str, project: FakeSemanticProject
 ) -> None:
     row = _suggest(database)
-    name = SEMANTIC_PROJECT
-    projects[name] = Project([{"country": "SE", "total_revenue": 3}], build=None)
+    whole = _run(client, row["id"]).json()["data"]
+    project.answered = {"truncated": True}
 
-    response = client.post(
-        f"/api/custom-analyses/{row['id']}/run", headers=_signed(SCIENTIST)
-    )
+    part = _run(client, row["id"]).json()["data"]
 
-    assert response.status_code == 200
-    assert response.json()["data"]["sources"]["semantic_query"] == SourceSemanticQuery(
-        project=name, saved_query="by_country"
-    ).model_dump(mode="json")
+    assert (whole["truncated"], part["truncated"]) == (False, True)
+    assert part["rows"] == whole["rows"]
+
+
+def test_running_one_without_a_member_token_is_refused(
+    client: TestClient, database: str, project: FakeSemanticProject
+) -> None:
+    refused = _run(client, _suggest(database)["id"], token=None)
+    assert refused.status_code == 401
+    assert "no member token" in refused.json()["detail"]
+    assert project.calls == []
 
 
 def test_running_one_fails_plainly(
-    client: TestClient, database: str, projects: dict[str, Project]
+    client: TestClient, database: str, project: FakeSemanticProject
 ) -> None:
     row = _suggest(database)
-    url = f"/api/custom-analyses/{row['id']}/run"
+    assert _run(client, "no-such-suggestion").status_code == 404
 
-    assert client.post(url, headers=_signed(SCIENTIST)).status_code == 404
-
-    projects[SEMANTIC_PROJECT] = Project(RuntimeError("Trino down"))
-    failed = client.post(url, headers=_signed(SCIENTIST))
+    project.unanswered = FakeSemanticLayerError(502, "Trino down")
+    failed = _run(client, row["id"])
     assert failed.status_code == 502
     assert "Trino down" in failed.json()["detail"]
 
+    project.current_build_id = None
+    unserved = _run(client, row["id"])
+    assert unserved.status_code == 502
+    assert "serves no build" in unserved.json()["detail"]
+
     ca.set_suggestion_state(row["id"], "rejected")
-    assert client.post(url, headers=_signed(SCIENTIST)).status_code == 409
+    assert _run(client, row["id"]).status_code == 409
 
 
 # ---------------------------------------------------------------------------

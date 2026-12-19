@@ -232,6 +232,7 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "feature_group_id": _NO_ROUTE,
                     "feature_store": _NO_ROUTE,
                     "semantic_model": _NO_ROUTE,
+                    "reported_by": _NO_ROUTE,
                 },
                 "Column": {
                     "replaced_description": _REPLACED,

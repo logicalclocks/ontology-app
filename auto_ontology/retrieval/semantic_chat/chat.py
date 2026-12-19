@@ -6,13 +6,21 @@
 events (plan D42; the steps are in the package's docstring).
 
 Events, as the chat worker streams them: ``step`` (``start`` and ``end`` per
-node, the end with a ``thought``), ``sql`` once the gateway planned the
-query, then ``result`` with the ``answer``, or ``error``. An answer carries
-``response``, ``sql_code`` (the SQL the gateway planned, which is what
-Trino ran), ``sql_columns``, ``sql_response_from_db`` (the rows, as one JSON
-text in a list, the form the chart step and the UI read), ``semantic_query``
-(:meth:`SemanticChat.record`) and, for a drafted metric, ``draft`` and
-``state`` ``pending_confirmation``.
+node, the end with a ``thought``), ``sql`` once the semantic layer compiled
+the query, then ``result`` with the ``answer``, or ``error``. An answer
+carries ``response``, ``sql_code`` (the SQL the semantic layer compiled the
+query's MetricFlow SQL to, which is what Trino ran), ``sql_columns``,
+``sql_response_from_db`` (the rows, as one JSON text in a list, the form the
+chart step and the UI read), ``semantic_query`` (:meth:`SemanticChat.record`,
+with the request and its MetricFlow SQL ``statement``) and, for a drafted
+metric, ``draft`` and ``state`` ``pending_confirmation``.
+
+Every call of the semantic layer that reads the served catalog or runs a
+query is made as the member who asked, with the member token the question
+carries (:attr:`Question.member_token`); a question without one ends in an
+``error`` event. The project's definition files and builds are read and
+written as the process's Hopsworks login, and nothing keeps a token or
+hands one member's catalog to another (:mod:`.gateway`).
 
 With the system's documents (HWORKS-3942 plan D8), retrieval also offers
 passages and statements of documents (:mod:`.documents`) to the plan, which
@@ -50,7 +58,7 @@ earlier turn's request and ``refers_to``, which names that turn, as does
 a query's that the plan built from an earlier one.
 
 A question that asks how many is answered only by a count metric, or a
-drafted one, whose semantic model's rows are what the plan says it counts
+drafted one, whose dataset's rows are what the plan says it counts
 (``counts``): a count of something else is refused and repaired as a
 refused name is, so that it ends without a figure rather than with another
 thing's count; when the last reply then finds that no metric counts it, the
@@ -73,12 +81,23 @@ import yaml
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from auto_ontology.hopsworks.semantic_bridge import semantic_name
+from auto_ontology.hopsworks.semantic_bridge import (
+    aggregate_of,
+    fractional,
+    semantic_name,
+    without_filter,
+)
+from auto_ontology.hopsworks.semantic_mirror import NO_VALID_BUILD, computed_metrics
 from auto_ontology.hopsworks.semantic_project import (
+    Catalog,
     Execution,
+    ProbeFailed,
     Project,
     QueryRequest,
+    base_type,
+    status_of,
 )
+from auto_ontology.hopsworks.semantic_sql import Unrendered, statement
 from auto_ontology.retrieval.semantic_chat import (
     citations,
     drafts,
@@ -92,7 +111,6 @@ from auto_ontology.retrieval.semantic_chat.documents import (
     OfferedItem,
     prompt_part,
 )
-from auto_ontology.retrieval.semantic_chat.gateway import ServedNames
 from auto_ontology.retrieval.semantic_chat.retrieve import Retrieved, Retriever
 from auto_ontology.store.context import GraphContextError
 from auto_ontology.utils.plural import plural
@@ -114,6 +132,8 @@ NODE_LABELS = {
 }
 #: Repairs of a refused reply, at most (plan D42 step 6, D43 step 1).
 REPAIRS = 3
+#: Further drafts asked for after one whose query does not run, at most.
+DRAFT_RETRIES = 2
 #: A question for the steps of a process, and the words that name it. A
 #: ``document`` reply to one about a process the graph holds is answered by
 #: the graph's process query, which has every step in order.
@@ -134,7 +154,20 @@ TEXT_ROWS = 30
 #: beside those retrieval found, at most: a change of a query is planned
 #: from it.
 EARLIER_METRICS = 4
+#: Tables whose group-by sets the plan is shown, at most.
+MAX_TABLES = 8
 PENDING = "pending_confirmation"
+#: The types of a column whose values are text.
+_TEXT = frozenset({"varchar", "char", "string"})
+#: Why a question or a stored query without a member token is not run.
+NO_TOKEN = (
+    "the request carries no member token for the semantic layer, so nothing can "
+    "be run as you: open the ontology app through Hopsworks"
+)
+NO_BUILD = (
+    "the semantic project serves no build yet: run the compile job, or promote a "
+    "valid build in Hopsworks"
+)
 
 #: ``prompt -> text``: the model that writes an answer's text.
 Write = Callable[[str], str]
@@ -155,7 +188,9 @@ class Question:
 
     ``history`` is the conversation's earlier turns, oldest first, as the
     router hands them over (:func:`~.earlier.turns` reads them); ``None``
-    for a question asked outside a conversation."""
+    for a question asked outside a conversation. ``member_token`` is the
+    asker's member token (``X-Hopsworks-User-Token``), which every call of
+    the semantic layer for the question is sent with."""
 
     question: str
     processing_question: str = ""
@@ -165,6 +200,7 @@ class Question:
     asker: str | None = None
     conversation_id: str | None = None
     history: Sequence[Mapping[str, Any]] | None = None
+    member_token: str | None = field(default=None, repr=False)
 
     @property
     def text(self) -> str:
@@ -226,6 +262,12 @@ def _default_dimensions(
     return fetch_column_dimensions(columns)
 
 
+def _default_reported_by() -> dict[str, str]:
+    from auto_ontology.dal.metrics import fetch_reporting_dates
+
+    return fetch_reporting_dates()
+
+
 def _default_store(**draft: Any) -> dict[str, Any]:
     from auto_ontology.dal.metric_drafts import insert_draft
 
@@ -244,7 +286,7 @@ def _default_counting(counted: str, models: Sequence[str]) -> dict[str, Any]:
     return fetch_counting(counted, models)
 
 
-#: The aggregations of a metric that counts the rows of its semantic model.
+#: The aggregations of a metric that counts the rows of its dataset.
 _COUNTING = frozenset({"count", "count_distinct"})
 
 
@@ -270,24 +312,37 @@ class QueryFailed(Exception):
 
 @dataclass
 class _Turn:
-    """What one question has gathered by the time it is planned."""
+    """What one question has gathered by the time it is planned.
+    ``project`` is bound to the asker, ``catalog`` what the gateway gave
+    them."""
 
     project: Project
-    build: int
+    catalog: Catalog
     offer: plan.Offer
-    listed: set[str]
     retrieved: Retrieved
     #: What the documents offer the question; ``None`` without documents.
     offered: Offered | None = None
     #: The conversation's earlier turns; ``None`` outside a conversation.
     conversation: list[plan.Earlier] | None = None
+    #: Whether the model was told that a value a draft names is none of the
+    #: column's, and how many of its drafts did not run.
+    values_told: bool = False
+    drafts_failed: int = 0
+
+    @property
+    def build(self) -> int | None:
+        """The build the gateway serves the asker."""
+        return self.catalog.build_id
 
 
 @dataclass
 class SemanticChat:
     """The chat of one system. Every collaborator is replaceable for a test:
     ``open_project`` gives the semantic project of ``ontology.yaml`` as the
-    app's login (``None`` before it exists), ``ask`` is the strong model's
+    app's login (``None`` before it exists), which is kept and bound to each
+    asker per question (:meth:`Project.as_member
+    <auto_ontology.hopsworks.semantic_project.Project.as_member>`), ``ask`` is
+    the strong model's
     structured call, ``write`` the model that words an answer (``None``
     words it plainly), ``documents`` retrieves the system's documents
     (``None`` without them), ``cite`` writes an answer from a query's
@@ -298,13 +353,13 @@ class SemanticChat:
     ask: plan.Ask = _default_ask
     write: Write | None = _default_write
     retriever: Retriever = field(default_factory=Retriever)
-    names: ServedNames = field(default_factory=ServedNames)
     clock: drafts.Clock = field(default_factory=drafts.Clock)
     today: Callable[[], str] = _today
     dimensions_of: Callable[
         [Sequence[tuple[str | None, str, str]]],
         dict[tuple[str | None, str, str], str],
     ] = _default_dimensions
+    reported_by: Callable[[], dict[str, str]] = _default_reported_by
     store_draft: Callable[..., dict[str, Any]] = _default_store
     drafted: Callable[[], set[str]] = _default_drafted
     counting: Callable[[str, Sequence[str]], dict[str, Any]] = _default_counting
@@ -327,8 +382,8 @@ class SemanticChat:
             turn = self._gather(question)
             found = (
                 f"{plural(len(turn.offer.metrics), 'candidate metric')} and "
-                f"{plural(len(turn.offer.listing), 'group-by')} for listings from "
-                f"build {turn.build} of {turn.project.name}"
+                f"{plural(len(turn.offer.group_bys), 'table')} from build "
+                f"{turn.build} of {turn.project.name}"
             )
             if turn.offered is not None:
                 found += (
@@ -353,54 +408,86 @@ class SemanticChat:
             }
 
     def project(self) -> Project:
+        """The system's semantic project as the process's login, which
+        carries no member's credential and is kept across questions. Raises
+        :class:`QueryFailed` when there is none, or it cannot be opened."""
         if self._project is None:
-            self._project = self.open_project()
+            try:
+                self._project = self.open_project()
+            except Exception as error:
+                raise QueryFailed(
+                    f"the semantic project cannot be opened: {error}"
+                ) from error
         if self._project is None:
-            raise _Stop(
-                "The system has no semantic project yet: run the compile job, which "
-                "publishes it."
+            raise QueryFailed(
+                "the system has no semantic project yet: run the compile job, which "
+                "publishes it"
             )
         return self._project
 
-    def _gather(self, question: Question) -> _Turn:
-        project = self.project()
+    def _served(self, token: str | None) -> tuple[Project, Catalog]:
+        """The system's semantic project bound to the member ``token``
+        names, and the catalog the gateway gives them, whose ``build_id``
+        is the build they are served. The gateway keeps each caller's view
+        of a project for up to a minute, so the process's login may be on
+        another build: it is never asked. Raises :class:`QueryFailed`
+        without a token, when there is no project or no served build, or
+        when the semantic layer does not answer."""
+        if not token:
+            raise QueryFailed(NO_TOKEN)
+        member = self.project().as_member(token)
         try:
-            build = project.serving_build()
+            catalog = member.catalog()
         except Exception as error:
-            self._project = None
-            raise _Stop(f"The semantic layer does not answer: {error}") from error
-        if build is None:
-            raise _Stop(
-                "The semantic project serves no build yet: run the compile job, or "
-                "promote a valid build in Hopsworks."
-            )
-        metrics = self.names.metrics(project, build)
+            if status_of(error) not in (401, 403):
+                # The project may have been replaced; a refused member says
+                # nothing about it.
+                self._project = None
+            if getattr(error, "error_code", None) == NO_VALID_BUILD:
+                raise QueryFailed(NO_BUILD) from error
+            raise QueryFailed(f"the semantic layer does not answer: {error}") from error
+        if catalog.build_id is None:
+            raise QueryFailed(NO_BUILD)
+        return member, catalog
+
+    def _gather(self, question: Question) -> _Turn:
+        try:
+            member, catalog = self._served(question.member_token)
+        except QueryFailed as failed:
+            why = str(failed).rstrip(" .")
+            raise _Stop(f"The question cannot be answered: {why}.") from failed
+        metrics = catalog.metrics()
         anchors = self._anchors(question.anchors)
         retrieved = self.retriever.retrieve(
-            question.text, metrics, [anchor.group_by for anchor in anchors]
+            question.text, metrics, [anchor.field for anchor in anchors]
         )
         by_name = {metric.name: metric for metric in metrics}
-        union = self.names.group_bys(project, build, None)
         conversation = (
             earlier.turns(question.history) if question.history is not None else None
         )
         named = list(retrieved.metrics)
-        wanted = set(retrieved.dimensions)
+        tables: list[str] = []
         added = 0
         for before in reversed(conversation or []):
             if before.request is None:
                 continue
-            wanted |= set(before.request.group_by)
-            for name in before.request.metrics:
+            tables += [before.request.table] if before.request.table else []
+            for name in before.request.metric_names():
                 if name in by_name and name not in named and added < EARLIER_METRICS:
                     named.append(name)
                     added += 1
         shown = [by_name[name] for name in named]
+        tables = [
+            *(metric.table for metric in shown),
+            *tables,
+            *(found.rpartition(".")[0] for found in retrieved.dimensions),
+        ]
+        offered_tables = [
+            table for table in dict.fromkeys(tables) if catalog.table(table) is not None
+        ] or list(dict.fromkeys(metric.table for metric in metrics))
         group_bys = {
-            metric.name: self.names.group_bys(project, build, metric.name)
-            for metric in shown
+            table: catalog.group_bys(table) for table in offered_tables[:MAX_TABLES]
         }
-        listing = [g for g in union if g.name in wanted] or union
         offered = (
             self.documents.retrieve(
                 question.text, [str(t["id"]) for t in retrieved.terms if t.get("id")]
@@ -408,11 +495,16 @@ class SemanticChat:
             if self.documents is not None
             else None
         )
+        reported_by = {
+            table: date
+            for table, date in self.reported_by().items()
+            if table not in group_bys or any(g.name == date for g in group_bys[table])
+        }
         offer = plan.Offer(
             question=question.text,
             metrics=shown,
             group_bys=group_bys,
-            listing=listing,
+            reported_by=reported_by,
             anchors=anchors,
             tables=retrieved.tables,
             terms=retrieved.terms,
@@ -424,25 +516,23 @@ class SemanticChat:
             asked=question.question.strip(),
             conversation=conversation,
         )
-        return _Turn(
-            project, build, offer, set(by_name), retrieved, offered, conversation
-        )
+        return _Turn(member, catalog, offer, retrieved, offered, conversation)
 
     def _anchors(self, anchors: Sequence[Mapping[str, Any]]) -> list[plan.Anchor]:
-        """Each anchor whose column the served build groups by, as that
-        group-by and the stored value (plan D42 step 2)."""
+        """Each anchor whose column the served build has a field over, as
+        that field and the stored value (plan D42 step 2)."""
         if not anchors:
             return []
         found = self.dimensions_of([_anchor_column(a) for a in anchors])
         made = []
         for anchor in anchors:
             column = _anchor_column(anchor)
-            group_by = found.get(column) or found.get((None, column[1], column[2]))
-            if group_by is not None:
+            over = found.get(column) or found.get((None, column[1], column[2]))
+            if over is not None:
                 made.append(
                     plan.Anchor(
                         str(anchor.get("phrase") or ""),
-                        group_by,
+                        over,
                         str(anchor.get("stored_value") or ""),
                     )
                 )
@@ -473,11 +563,8 @@ class SemanticChat:
         # then answered with what the documents state of it.
         with_documents = False
         # Whether a no_dimension reply was shown the full group-by sets of
-        # its metrics, which one is before it may stand.
+        # its metrics' tables, which one is before it may stand.
         sets_shown = False
-        # Whether a query grouped by an entity alone was shown the dimensions
-        # that name it, which one is before it may run.
-        names_shown = False
         # Whether a reply said the question counts something.
         counting = False
         for attempt in range(REPAIRS + 1):
@@ -635,9 +722,9 @@ class SemanticChat:
                     reply,
                     with_documents,
                     response=(
-                        "No dimension or join of the semantic project answers this, "
-                        f"and a drafted metric cannot add one: {missing}. Compile or "
-                        "a person in Hopsworks has to add it."
+                        "No field or relationship of the semantic project answers "
+                        f"this, and a drafted metric cannot add one: {missing}. "
+                        "Compile or a person in Hopsworks has to add it."
                     ),
                 )
                 return
@@ -651,7 +738,7 @@ class SemanticChat:
                         with_documents,
                         response=(
                             "No metric of the semantic project measures this, and "
-                            "none could be drafted from the semantic models shown."
+                            "none could be drafted from the datasets shown."
                         ),
                     )
                     return
@@ -662,10 +749,16 @@ class SemanticChat:
                     return
                 if isinstance(outcome, _Miscount):
                     miscounted = outcome.found
-                refused_draft = miscounted or str(outcome)
+                refused_draft = (
+                    outcome.found
+                    if isinstance(outcome, (_Miscount, _Unheld))
+                    else str(outcome)
+                )
                 reason = draft_reason = _draft_refused(str(outcome))
+                if isinstance(outcome, _Spent):
+                    break
             else:
-                request = plan.request_of(reply)
+                request = plan.request_of(reply, turn.offer.reported_by)
                 if request.apply_group_by is False and request.limit is None:
                     # Every row of a table: the answer keeps MAX_ROWS, and
                     # one more tells it that it was cut.
@@ -674,22 +767,17 @@ class SemanticChat:
                 if isinstance(refusal, _Miscount):
                     miscounted = refusal.found
                 reason = None if refusal is None else str(refusal)
-                if (
-                    reason is None
-                    and not names_shown
-                    and attempt < REPAIRS
-                    and (told := self._entity_names(turn, request)) is not None
-                ):
-                    names_shown = True
-                    reason = "it groups by an entity, which returns its key's ids"
-                elif reason is None:
+                if reason is None:
+                    sent = statement(request, turn.catalog)
                     try:
-                        planned = turn.project.plan(request)
+                        planned = turn.project.plan(sent)
                     except Exception as error:
                         reason = str(error) or type(error).__name__
                     else:
                         yield _step(PLAN, "end", reply.explanation or None)
-                        yield from self._run(question, turn, reply, request, planned)
+                        yield from self._run(
+                            question, turn, reply, request, sent, planned
+                        )
                         return
             if attempt < REPAIRS:
                 logger.info("Semantic chat repair %d: %s", attempt + 1, reason)
@@ -918,10 +1006,13 @@ class SemanticChat:
         and nothing ran."""
         result = self._result(turn, reply, kind=kind, response=response)
         record = result["answer"]["semantic_query"]
-        record["request"] = before.request.record() if before.request else None
+        if before.request is not None:
+            record["request"] = before.request.record()
+            record["labels"] = turn.catalog.labels(before.request)
         if before.graph is not None:
             record["graph"] = dict(before.graph)
         record["refers_to"] = before.reference()
+        record["cut"] = before.cut
         return result
 
     def _redraw(
@@ -981,12 +1072,7 @@ class SemanticChat:
                 "I cannot answer this from the result shown: no model words answers here.",
             )
             return
-        defined = earlier.definitions(
-            before.request,
-            before.columns,
-            self.names.metrics(turn.project, turn.build),
-            self.names.group_bys(turn.project, turn.build, None),
-        )
+        defined = earlier.definitions(before.request, before.columns, turn.catalog)
         prompt = earlier.explanation_prompt(
             question.question,
             question.text,
@@ -1037,102 +1123,67 @@ class SemanticChat:
     def _refused(
         self, turn: _Turn, request: QueryRequest, counted: str | None
     ) -> str | _Miscount | None:
-        group_bys = dict(turn.offer.group_bys)
-        for metric in request.metrics:
-            if metric not in group_bys and metric in turn.listed:
-                group_bys[metric] = self.names.group_bys(
-                    turn.project, turn.build, metric
-                )
-        listing = self.names.group_bys(turn.project, turn.build, None)
-        refused = plan.refused_names(request, group_bys, listing)
+        refused = plan.refused_names(request, turn.catalog)
         if refused is not None or not counted:
             return refused
-        try:
-            computed = self.names.computed(turn.project, turn.build)
-        except Exception:
-            logger.warning("Cannot read what the served metrics compute", exc_info=True)
-            return None
+        asked = set(request.metric_names())
         counters = {
-            name: model
-            for (model, aggregation, _), name in computed.items()
-            if name in request.metrics and aggregation in _COUNTING
+            name: table
+            for (table, aggregation, _), name in computed_metrics(turn.catalog).items()
+            if name in asked and aggregation in _COUNTING
         }
         return self._miscounted(
             counted, counters, bool(request.filters or request.where)
         )
 
+    def _tables_of(self, turn: _Turn, reply: plan.SemanticPlan) -> list[str]:
+        """The served tables of the metrics ``reply`` names, and its own."""
+        listed = {metric.name for metric in turn.catalog.metrics()}
+        tables = [name.rpartition(".")[0] for name in reply.metrics if name in listed]
+        if reply.table and turn.catalog.table(reply.table) is not None:
+            tables.append(reply.table)
+        return list(dict.fromkeys(tables))
+
     def _group_by_sets(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
         """What a ``no_dimension`` reply is told before it may stand: the
-        full group-by set the gateway serves for each metric it names, or for
-        each candidate metric when it names none, and to answer with one of
-        them if one answers. ``None`` when there is no such metric."""
-        named = [m for m in dict.fromkeys(reply.metrics) if m in turn.listed]
-        metrics = named or [metric.name for metric in turn.offer.metrics]
-        sets: dict[str, list[str]] = {}
-        for metric in metrics:
-            group_bys = turn.offer.group_bys.get(metric) or self.names.group_bys(
-                turn.project, turn.build, metric
-            )
-            listed = plan.group_by_list(group_bys)
-            sets.setdefault(listed, []).append(metric)
-        if not sets:
+        full group-by set the served build offers each table of the metrics
+        it names, or of the metrics shown when it names none, and to answer
+        with one of them if one answers. ``None`` when there is no such
+        table."""
+        named = self._tables_of(turn, reply)
+        tables = named or list(dict.fromkeys(m.table for m in turn.offer.metrics))
+        if not tables:
             return None
-        whose = "the metric you named" if named else "each candidate metric"
+        whose = f"the table of each metric {'you named' if named else 'shown'}"
         return (
             "Before answering no_dimension, read the full group-by set the "
             f"semantic layer serves for {whose}:\n"
             + "\n".join(
-                f"- {', '.join(names)}: {listed or '(none)'}"
-                for listed, names in sets.items()
+                plan.table_line(
+                    table,
+                    turn.catalog.group_bys(table),
+                    turn.offer.reported_by.get(table),
+                )
+                for table in tables
             )
             + "\nIf one of these group-bys answers the question, through any "
-            "entity path (a name, code or label of what is asked for), answer "
-            "the metric_query with it. Answer no_dimension again only if none "
-            "does."
-        )
-
-    def _entity_names(self, turn: _Turn, request: QueryRequest) -> str | None:
-        """What a query grouped by an entity alone is told before it may run:
-        the dimensions of that entity its metrics can be grouped by, and to
-        group by the one that names it unless the ids are asked for. ``None``
-        when no entity it groups by has such a dimension (:func:`~.plan.named_by`)."""
-        if request.metrics:
-            sets = [
-                turn.offer.group_bys.get(metric)
-                or self.names.group_bys(turn.project, turn.build, metric)
-                for metric in request.metrics
-            ]
-        else:
-            sets = [self.names.group_bys(turn.project, turn.build, None)]
-        named = plan.named_by(request.group_by, sets)
-        if not named:
-            return None
-        return (
-            "\n".join(
-                f"{entity} is an entity: grouped by it, the answer shows its "
-                f"key's ids, which name nothing to a reader. The same query can "
-                f"be grouped by these dimensions of it: {', '.join(dimensions)}."
-                for entity, dimensions in named.items()
-            )
-            + "\nIf the question asks which, who or per what, answer again "
-            "grouped by the dimension that names it instead. Answer the same "
-            "query again only if the question asks for the ids."
+            "relationship path (a name, code or label of what is asked for), "
+            "answer the metric_query with it. Answer no_dimension again only if "
+            "none does."
         )
 
     def _dimension_offered(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
         """Why a ``no_dimension`` reply cannot stand, worded to end a
-        sentence: a metric it names can be grouped by every group-by its
-        ``missing`` names, as the gateway lists that metric's group-bys,
-        under that name or as the same dimension through another entity
-        path (:func:`~.plan.same_as`). ``None`` when one of them is missing
-        indeed, or ``missing`` names no group-by."""
+        sentence: the table of a metric it names can be grouped by every
+        group-by its ``missing`` names, under that name or as the same field
+        through another relationship path (:func:`~.plan.same_as`). ``None``
+        when one of them is missing indeed, or ``missing`` names no
+        group-by."""
         named = list(dict.fromkeys(plan.GROUP_BY_NAME.findall(reply.missing or "")))
-        for metric in dict.fromkeys(reply.metrics):
-            if not named or metric not in turn.listed:
-                continue
-            group_bys = turn.offer.group_bys.get(metric) or self.names.group_bys(
-                turn.project, turn.build, metric
-            )
+        if not named:
+            return None
+        for table in self._tables_of(turn, reply):
+            group_bys = turn.catalog.group_bys(table)
             names = {g.name for g in group_bys}
             found = [
                 name if name in names else plan.same_as(name, group_bys)
@@ -1141,25 +1192,25 @@ class SemanticChat:
             if None not in found:
                 offered = ", ".join(dict.fromkeys(str(name) for name in found))
                 return (
-                    f"{metric} can be grouped and filtered by {offered}, which is "
-                    f"what is said to be missing: query {metric} with it"
+                    f"a query of {table} can be grouped and filtered by {offered}, "
+                    f"which is what is said to be missing: query {table} with it"
                 )
         return None
 
     def _miscounted(
         self, counted: str, counters: Mapping[str, str], filtered: bool
     ) -> _Miscount | None:
-        """Why a count metric of ``counters`` (its name, with its semantic
-        model) counts something else than ``counted``, what the plan says
-        the question counts; ``None`` when each counts it, or when that
-        cannot be told.
+        """Why a count metric of ``counters`` (its name, with its dataset)
+        counts something else than ``counted``, what the plan says the
+        question counts; ``None`` when each counts it, or when that cannot be
+        told.
 
-        A metric counts the rows of its semantic model: the Terms its table
+        A metric counts the rows of its dataset: the Terms its table
         represents. It counts ``counted`` when that names one of them (by
         name or synonym, singular aside); a Term that is a kind of one of
         them (``IS_A``) only with a filter; and otherwise when the last word
         of ``counted`` is the last word of one of their names or synonyms,
-        as orders of Sales Order. A model whose table represents no Term
+        as orders of Sales Order. A dataset whose table represents no Term
         cannot be told."""
         from auto_ontology.dal.metrics import name_forms
 
@@ -1194,10 +1245,10 @@ class SemanticChat:
             if head(counted) & heads:
                 continue
             return _Miscount(
-                f"{metric} counts {what} (semantic model {model}), not {counted}",
-                f"a count of {counted} is a metric over a semantic model whose "
-                f"rows are {counted}; when no listed metric is one, answer "
-                "no_metric_fits, with a draft only over such a model",
+                f"{metric} counts {what} (dataset {model}), not {counted}",
+                f"a count of {counted} is a metric over a dataset whose rows are "
+                f"{counted}; when no listed metric is one, answer no_metric_fits, "
+                "with a draft only over such a dataset",
             )
         return None
 
@@ -1209,9 +1260,12 @@ class SemanticChat:
         turn: _Turn,
         reply: plan.SemanticPlan,
         request: QueryRequest,
+        sent: str,
         planned: str,
     ) -> Iterator[dict[str, Any]]:
-        record = self.record(turn.project, turn.build, reply.kind, request, planned)
+        record = self.record(
+            turn.project, turn.catalog, reply.kind, request, sent, planned
+        )
         record["explanation"] = reply.explanation or None
         record["refers_to"] = self._reference(turn, reply)
         offered = turn.offer.documents
@@ -1227,20 +1281,17 @@ class SemanticChat:
         yield {"type": "sql", "node": QUERY, "sql": planned, "semantic_query": record}
         yield _step(QUERY, "start")
         try:
-            execution = turn.project.execute(request)
+            execution = turn.project.execute(sent, request.columns())
         except Exception as error:
             raise _Stop(
                 f"The semantic layer could not run the query: {error}"
             ) from error
         merged = None
         if offered and isinstance(reply, plan.DocumentPlan) and reply.with_documents:
-            rows = execution.rows[:TEXT_ROWS]
             merged = self._merged(
                 question.text,
                 offered,
-                f"Query: {json.dumps(request.record(), default=str)}\n"
-                f"Rows ({len(rows)} of {len(execution.rows)}, the first "
-                f"{TEXT_ROWS} shown): {json.dumps(rows, default=str)[:6000]}",
+                f"Query: {sent}\n{_rows_told(execution.rows, _run_of(execution))}",
             )
         if isinstance(merged, list) and offered:
             composed = citations.compose(merged, offered, used)
@@ -1256,7 +1307,8 @@ class SemanticChat:
         yield _step(
             QUERY,
             "end",
-            f"{plural(len(execution.rows), 'row')} from build {execution.build_id}",
+            f"{plural(len(execution.rows), 'row')} from build {execution.build_id}"
+            + (", cut at the semantic layer's row cap" if execution.truncated else ""),
         )
         yield {"type": "result", "answer": answer}
 
@@ -1352,23 +1404,27 @@ class SemanticChat:
     def record(
         self,
         project: Project,
-        build: int | None,
+        catalog: Catalog,
         kind: str,
         request: QueryRequest | None,
+        sent: str | None,
         planned: str | None,
     ) -> dict[str, Any]:
-        """The ``semantic_query`` of an answer: the request, the project and
-        build, and once it ran what the gateway said about the run."""
+        """The ``semantic_query`` of an answer: the request, the MetricFlow
+        SQL ``sent`` for it and the SQL it ``planned`` to, the project, the
+        build of ``catalog`` and what it calls the answer's columns, and once
+        it ran what the gateway said about the run."""
         return {
             "kind": kind,
             "project": project.name,
-            "build": build,
+            "build": catalog.build_id,
             "saved_query": None,
             "request": request.record() if request is not None else None,
+            "labels": catalog.labels(request) if request is not None else None,
+            "statement": sent,
             "sql": planned,
             "truncated": None,
             "cache": None,
-            "served_from": None,
             "stale": None,
             "rows": None,
             "cut": None,
@@ -1394,12 +1450,9 @@ class SemanticChat:
             if execution.build_id is not None
             else record["build"],
             "sql": execution.sql or record["sql"],
-            "truncated": execution.truncated,
             "cache": execution.cache,
-            "served_from": execution.served_from,
             "stale": execution.stale,
-            "rows": len(execution.rows),
-            "cut": len(execution.rows) > MAX_ROWS,
+            **_run_of(execution),
         }
         return {
             "response": (
@@ -1432,8 +1485,7 @@ class SemanticChat:
             "nor the result names.\n\n"
             f"Question: {question}\n"
             f"Query: {json.dumps(request.record(), default=str)}\n"
-            f"Rows ({len(rows)} of {record['rows']}, the first {TEXT_ROWS} shown): "
-            f"{json.dumps(rows[:TEXT_ROWS], default=str)[:6000]}"
+            f"{_rows_told(rows, record)}"
         )
         try:
             return self.write(prompt).strip() or plain
@@ -1449,7 +1501,9 @@ class SemanticChat:
         response: str,
         kind: str | None = None,
     ) -> dict[str, Any]:
-        record = self.record(turn.project, turn.build, kind or reply.kind, None, None)
+        record = self.record(
+            turn.project, turn.catalog, kind or reply.kind, None, None, None
+        )
         record["missing"] = reply.missing if reply.kind == plan.NO_DIMENSION else None
         record["explanation"] = reply.explanation or None
         return {
@@ -1471,17 +1525,35 @@ class SemanticChat:
         turn: _Turn,
         reply: plan.SemanticPlan,
         draft: plan.DraftMetric,
-    ) -> dict[str, Any] | str | _Miscount:
+    ) -> dict[str, Any] | str | _Miscount | _Unheld:
         """The result event that offers ``draft``, the draft of ``reply``, or
         why it is refused, worded to end a sentence."""
         if question.asker is None:
             return "a metric is drafted only for a signed-in member"
-        request = plan.request_of(reply)
+        draft = draft.model_copy(update={"expr": fractional(draft.expr)})
+        request = plan.request_of(reply, turn.offer.reported_by)
+        if request.table is None:
+            request = replace(request, table=draft.dataset)
+        if request.table != draft.dataset:
+            return (
+                f"it is a metric of {draft.dataset}, but its question's query reads "
+                f"{request.table}: draft it over {request.table}, or query "
+                f"{draft.dataset}"
+            )
+        if draft.name not in request.metrics:
+            request = replace(request, metrics=(*request.metrics, draft.name))
         waiting = self.drafted()
-        if draft.name in waiting:
+        if drafts.name_of(draft) in waiting:
             # Another asker's draft waits under this name; this one is offered
             # under the next free one, and its query follows.
-            renamed = semantic_name(draft.name, turn.listed | waiting)
+            dataset = turn.catalog.table(draft.dataset)
+            taken = {found.name for found in dataset.fields} if dataset else set()
+            taken |= {
+                name.partition(".")[2]
+                for name in waiting
+                if name.startswith(f"{draft.dataset}.")
+            }
+            renamed = semantic_name(draft.name, taken)
             request = replace(
                 request,
                 metrics=tuple(
@@ -1493,44 +1565,46 @@ class SemanticChat:
                 ),
             )
             draft = draft.model_copy(update={"name": renamed})
-        try:
-            computed = self.names.computed(turn.project, turn.build)
-        except Exception:
-            logger.warning("Cannot read what the served metrics compute", exc_info=True)
-            computed = {}
+        name = drafts.name_of(draft)
+        # Corrected first: two literals that differ only in case can name the
+        # same value, which the checks below compare.
+        draft, missing = drafts.corrected(draft, self._known_values(turn, draft))
+        computed = computed_metrics(turn.catalog)
         counted = (reply.counts or "").strip()
-        counting = str(draft.agg or "").lower() in _COUNTING and draft.semantic_model
+        all_rows = without_filter(draft.expr)
+        aggregation = aggregate_of(all_rows or draft.expr)
         refused = None
         # Before drafts.refusal: a count draft equal to a listed metric is
         # refused there with "query the listed metric instead", which is wrong
         # when that metric counts something else than the question does.
-        if counted and counting:
+        if counted and aggregation is not None and aggregation[0] in _COUNTING:
             refused = self._miscounted(
                 counted,
-                {draft.name: str(draft.semantic_model).lower()},
-                bool(draft.filter or request.filters or request.where),
+                {name: draft.dataset},
+                bool(request.filters or request.where or all_rows),
             )
         if refused is None:
-            try:
-                served = self.names.group_bys(turn.project, turn.build, None)
-            except Exception:
-                logger.warning("Cannot read the group-bys served", exc_info=True)
-                served = None
             refused = drafts.refusal(
                 draft,
                 tables=turn.retrieved.tables,
-                metrics=turn.listed,
+                catalog=turn.catalog,
                 computed=computed,
-                served=served,
+                reported_by=turn.offer.reported_by,
             )
         if refused is not None:
             return refused
+        if missing and not turn.values_told:
+            turn.values_told = True
+            return _Unheld(
+                "; ".join(str(value) for value in missing),
+                "; ".join(value.told() for value in missing),
+            )
         from auto_ontology.store.errors import LeaseHeldError
 
         text = drafts.render(draft)
         try:
             with self.draft_turn():
-                checked = drafts.validate(turn.project, draft.name, text, self.clock)
+                checked = drafts.validate(turn.project, name, text, self.clock)
         except LeaseHeldError:
             return "another drafted metric is being checked or added; ask again in a moment"
         except GraphContextError:
@@ -1538,20 +1612,26 @@ class SemanticChat:
         except Exception as error:
             logger.warning("The draft could not be validated", exc_info=True)
             return f"the semantic layer could not check it: {error}"
-        refused = drafts.layer_refusal(checked, draft.name)
+        refused = drafts.layer_refusal(checked, name)
         if refused is not None:
             return f"the semantic layer refuses it: {refused}"
+        refused = self._tried(turn, request, draft)
+        if refused is not None:
+            turn.drafts_failed += 1
+            spent = turn.drafts_failed > DRAFT_RETRIES
+            why = f"its query does not run: {refused}"
+            return _Spent(why) if spent else why
         stored = self.store_draft(
             asker=question.asker,
             conversation_id=question.conversation_id,
-            name=draft.name,
+            name=name,
             definition=text,
             definition_hash=drafts.digest(text),
-            words=drafts.words(draft),
+            words=drafts.words(draft, missing),
             question=question.text,
             query=request.record(),
         )
-        record = self.record(turn.project, turn.build, "draft", request, None)
+        record = self.record(turn.project, turn.catalog, "draft", request, None, None)
         record["explanation"] = reply.explanation or None
         # The stored turn keeps the draft with its query, so a conversation
         # read back later can show it and ask where its confirmation stands.
@@ -1573,84 +1653,146 @@ class SemanticChat:
             },
         }
 
+    def _known_values(
+        self, turn: _Turn, draft: plan.DraftMetric
+    ) -> dict[str, list[str]]:
+        """Every value of each text column ``draft`` compares with a string,
+        as the asker reads them: of those with at most
+        :data:`~.drafts.KNOWN_VALUES`, and only of a column of the retrieved
+        tables that is not tagged PII, since the values go to the model. The
+        tags are the graph's, which knows the columns of the build it
+        mirrors, so values the asker is served from another build are left
+        out."""
+        from auto_ontology.dal.metrics import semantic_mirror_state
+        from auto_ontology.dal.pii import pii_tagged_column_ids
+
+        dataset = turn.catalog.table(draft.dataset)
+        shown = next(
+            (
+                table.get("columns") or ()
+                for table in turn.retrieved.tables
+                if table.get("semantic_model") == draft.dataset
+            ),
+            (),
+        )
+        ids = {str(c["name"]): str(c["id"]) for c in shown if c.get("id")}
+        personal = pii_tagged_column_ids(list(ids.values()))
+        mirrored = semantic_mirror_state()["build_id"]
+        found: dict[str, list[str]] = {}
+        for column in drafts.compared_columns(draft.expr):
+            declared = dataset.field(column) if dataset is not None else None
+            if declared is None or base_type(declared.datatype) not in _TEXT:
+                continue
+            if column not in ids or ids[column] in personal:
+                continue
+            request = QueryRequest(
+                table=draft.dataset,
+                group_by=(column,),
+                limit=drafts.KNOWN_VALUES + 1,
+            )
+            try:
+                execution = turn.project.execute(
+                    statement(request, turn.catalog), request.columns()
+                )
+            except Exception:
+                logger.warning("The values of %s could not be read", column)
+                continue
+            if execution.build_id is None or execution.build_id != mirrored:
+                continue
+            if execution.truncated or len(execution.rows) > drafts.KNOWN_VALUES:
+                continue
+            values = [value for row in execution.rows for value in row.values()]
+            found[column] = [str(value) for value in values if value is not None]
+        return found
+
+    def _tried(
+        self, turn: _Turn, request: QueryRequest, draft: plan.DraftMetric
+    ) -> str | None:
+        """Why the question's query does not run as the asker with the
+        expression of ``draft`` written into it, or ``None``: the semantic
+        layer accepts a definition Trino then fails, such as a function it
+        does not have. An expression with a window inside an aggregate is
+        tried as the rows the aggregate reads, each such argument listed over
+        its dataset, and the question's query with a count in its place: the
+        aggregate over those rows, and what the expression does with it, run
+        first once a build serves the metric, where the confirmation takes
+        the metric out again when Trino fails a query of it alone
+        (:meth:`~.drafts.Confirmer.confirm`)."""
+        windowed = drafts.windowed_arguments(draft.expr)
+        try:
+            for argument in windowed:
+                refused = turn.project.refuses(
+                    f"SELECT {argument} AS probe FROM {draft.dataset} LIMIT 1"
+                )
+                if refused is not None:
+                    return refused.why
+            expr = "COUNT(*)" if windowed else draft.expr
+            sent = statement(
+                replace(request, limit=1), turn.catalog, {draft.name: expr}
+            )
+            refused = turn.project.refuses(sent)
+        except (Unrendered, ProbeFailed) as failed:
+            return str(failed)
+        return refused.why if refused is not None else None
+
     # -- a confirmed draft's question ----------------------------------------
 
     def run_record(
-        self, project: Project, request_record: Mapping[str, Any]
+        self, project: Project, catalog: Catalog, request_record: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """The answer to a stored request on the build ``project`` serves:
-        what a confirmed draft answers with. Raises what the client raises."""
+        """The answer to a stored request written for ``catalog``, the one
+        the member ``project`` is bound to is given, and run as them: what a
+        confirmed draft answers with. Raises :class:`QueryRefused` for a
+        request ``catalog`` has no statement of, and what the client
+        raises."""
         request = QueryRequest.from_record(request_record)
-        planned = project.plan(request)
-        build = project.serving_build()
-        record = self.record(project, build, plan.METRIC_QUERY, request, planned)
-        return self.answer_of(None, request, project.execute(request), record)
+        try:
+            sent = statement(request, catalog)
+        except Unrendered as refused:
+            raise QueryRefused(str(refused)) from refused
+        planned = project.plan(sent)
+        record = self.record(
+            project, catalog, plan.METRIC_QUERY, request, sent, planned
+        )
+        execution = project.execute(sent, request.columns())
+        return self.answer_of(None, request, execution, record)
 
     # -- a saved answer's query ------------------------------------------------
-
-    def _served(self) -> tuple[Project, int]:
-        """The system's semantic project and the build it serves now. Raises
-        :class:`QueryFailed` when there is no project or no served build, or
-        Hopsworks or the semantic layer does not answer."""
-        try:
-            project = self.project()
-        except _Stop as stop:
-            raise QueryFailed(str(stop)) from stop
-        except Exception as error:
-            raise QueryFailed(
-                f"the semantic project cannot be opened: {error}"
-            ) from error
-        try:
-            build = project.serving_build()
-        except Exception as error:
-            self._project = None
-            raise QueryFailed(f"the semantic layer does not answer: {error}") from error
-        if build is None:
-            raise QueryFailed("the semantic project serves no build")
-        return project, build
 
     def rerun(
         self,
         request_record: Mapping[str, Any],
         kind: str = plan.METRIC_QUERY,
         question: str | None = None,
+        *,
+        token: str | None,
     ) -> dict[str, Any]:
         """The answer to a stored request, ``kind`` a metric query or a
         listing, on the build the system's semantic project serves now, with
-        no plan: what refreshes a saved answer. The request is checked
-        as a question's query is, against the metrics and group-bys that
-        build offers, then planned and run by the semantic layer as this
-        process's login. The answer's text is plain, and no model is asked;
-        with a ``question`` the fast model words it.
+        no plan: what refreshes a saved answer. It runs as the member
+        ``token`` names: the request is checked as a question's query is,
+        against the catalog the gateway gives them,
+        then written as MetricFlow SQL, compiled and run. The answer's text
+        is plain, and no model is asked; with a ``question`` the fast model
+        words it.
 
-        Raises :class:`QueryRefused` when the names or the plan are refused,
-        and :class:`QueryFailed` when there is no served build to ask or the
-        semantic layer fails.
+        Raises :class:`QueryRefused` when the request or its statement is
+        refused, and :class:`QueryFailed` without a token, with no served
+        build to ask, or when the semantic layer fails.
         """
-        project, build = self._served()
+        project, catalog = self._served(token)
         request = QueryRequest.from_record(request_record)
-        try:
-            listed = {metric.name for metric in self.names.metrics(project, build)}
-            group_bys = {
-                metric: self.names.group_bys(project, build, metric)
-                for metric in request.metrics
-                if metric in listed
-            }
-            listing = self.names.group_bys(project, build, None)
-        except Exception as error:
-            raise QueryFailed(
-                f"the semantic layer does not list its names: {error}"
-            ) from error
-        refused = plan.refused_names(request, group_bys, listing)
+        refused = plan.refused_names(request, catalog)
         if refused is not None:
             raise QueryRefused(refused)
+        sent = statement(request, catalog)
         try:
-            planned = project.plan(request)
+            planned = project.plan(sent)
         except Exception as error:
             raise QueryRefused(str(error) or type(error).__name__) from error
-        record = self.record(project, build, kind, request, planned)
+        record = self.record(project, catalog, kind, request, sent, planned)
         try:
-            execution = project.execute(request)
+            execution = project.execute(sent, request.columns())
         except Exception as error:
             raise QueryFailed(
                 f"the semantic layer could not run the query: {error}"
@@ -1658,12 +1800,17 @@ class SemanticChat:
         return self.answer_of(question, request, execution, record)
 
     def starting(
-        self, question: str, query: Mapping[str, Any]
+        self,
+        question: str,
+        query: Mapping[str, Any],
+        *,
+        token: str | None,
     ) -> Iterator[dict[str, Any]]:
         """The events of a starting question (:mod:`.starting`) asked as it
         is written: ``query``, the semantic-layer query the ontology
-        suggested it with, is run with no plan, and its answer is a query's
-        answer, kept and built on as any other.
+        suggested it with, is run with no plan as the asker, whom ``token``
+        names, and its answer is a query's answer, kept and built
+        on as any other.
 
         Raises :class:`QueryRefused` or :class:`QueryFailed`, after the
         step's end, when the served build no longer runs the query: the
@@ -1674,7 +1821,10 @@ class SemanticChat:
         yield _step(QUERY, "start")
         try:
             answer = self.rerun(
-                starting.request_of(query), starting.kind_of(query), question
+                starting.request_of(query),
+                starting.kind_of(query),
+                question,
+                token=token,
             )
         except (QueryRefused, QueryFailed) as error:
             yield _step(QUERY, "end", f"The saved query did not run: {error}")
@@ -1691,7 +1841,8 @@ class SemanticChat:
             QUERY,
             "end",
             f"{plural(record['rows'] or 0, 'row')} from the saved query "
-            f"{query.get('name')}, with no plan",
+            f"{query.get('name')}, with no plan"
+            + (", cut at the semantic layer's row cap" if record["truncated"] else ""),
         )
         yield {"type": "result", "answer": answer}
 
@@ -1750,6 +1901,23 @@ class _Miscount:
         return f"{self.found}: {self.repair}"
 
 
+@dataclass(frozen=True)
+class _Unheld:
+    """Values a draft compares a column with that no row has: ``found`` says
+    which, what the asker is told; ``repair`` adds the values the column
+    has, read as the asker, which only the model is told."""
+
+    found: str
+    repair: str
+
+    def __str__(self) -> str:
+        return self.repair
+
+
+class _Spent(str):
+    """Why a draft is refused when the model has no further try at one."""
+
+
 def _gives_up(reply: plan.SemanticPlan) -> bool:
     """Whether ``reply`` answers with neither a query nor a draft."""
     return reply.kind in (plan.INFORMATION, plan.NO_DIMENSION) or (
@@ -1782,21 +1950,63 @@ def _label(definition: str) -> str | None:
         found = yaml.safe_load(definition) or {}
     except yaml.YAMLError:
         return None
-    metrics = found.get("metrics") if isinstance(found, dict) else None
-    return (metrics[0] or {}).get("label") if metrics else None
+    knowledge = found.get("knowledge") if isinstance(found, dict) else None
+    datasets = knowledge.get("datasets") if isinstance(knowledge, dict) else None
+    dataset = datasets[0] if isinstance(datasets, list) and datasets else {}
+    calculations = dataset.get("calculations") if isinstance(dataset, dict) else None
+    first = calculations[0] if isinstance(calculations, list) and calculations else {}
+    return first.get("label") if isinstance(first, dict) else None
+
+
+def _run_of(execution: Execution) -> dict[str, Any]:
+    """What an answer's record says of the rows ``execution`` returned:
+    how many, whether the gateway's row cap cut them (``truncated``), and
+    whether the answer holds only a part of what the query has, for that
+    cap or for :data:`MAX_ROWS` (``cut``)."""
+    return {
+        "rows": len(execution.rows),
+        "truncated": execution.truncated,
+        "cut": bool(execution.truncated) or len(execution.rows) > MAX_ROWS,
+    }
+
+
+def _part(kept: int, record: Mapping[str, Any]) -> str:
+    """Which rows of a ``cut`` result an answer keeps ``kept`` of."""
+    more = "more than " if record.get("truncated") else ""
+    return f"the first {kept} of {more}{record['rows']} rows"
+
+
+def _rows_told(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any]) -> str:
+    """The rows of a result as a model that words an answer is told them."""
+    cut = record.get("cut")
+    held = (
+        _part(min(len(rows), MAX_ROWS), record)
+        if cut
+        else f"{len(rows)} of {record['rows']}"
+    )
+    text = (
+        f"Rows ({held}, the first {TEXT_ROWS} shown): "
+        f"{json.dumps(list(rows[:TEXT_ROWS]), default=str)[:6000]}"
+    )
+    if cut:
+        text += (
+            "\nThe query has more rows than these. Say that the answer rests on "
+            f"{_part(min(len(rows), MAX_ROWS), record)}, and state no number of "
+            "rows, total or extreme as the whole result's."
+        )
+    return text
 
 
 def _plain(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any]) -> str:
     """An answer's text without a model."""
     if not rows:
         return "The query returned no rows."
+    if record.get("cut"):
+        return f"Here is the result, {_part(len(rows), record)}."
     if len(rows) == 1 and len(rows[0]) == 1:
         [(column, value)] = rows[0].items()
         return f"{column}: {value}."
-    shown = plural(len(rows), "row")
-    if record.get("cut"):
-        shown = f"the first {len(rows)} of {record['rows']} rows"
-    return f"Here is the result, {shown}."
+    return f"Here is the result, {plural(len(rows), 'row')}."
 
 
 def configured() -> SemanticChat:

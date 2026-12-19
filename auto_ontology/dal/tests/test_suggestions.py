@@ -34,7 +34,7 @@ def _query(database: str, name: str = "revenue_by_country", **parts: object) -> 
         "name": name,
         "question": f"Revenue by country in {database}",
         "metrics": ["total_revenue"],
-        "group_by": ["customer_id__country"],
+        "group_by": ["customer.country"],
         "where": [],
         "order_by": ["-total_revenue"],
         "limit": 10,
@@ -134,7 +134,7 @@ def test_only_a_certified_suggestion_is_embedded_and_found(database: str) -> Non
     [text] = _embedded_texts(row["id"])
     assert text == (
         f"custom_analysis: Embed {database}, description: Why., semantic_query: "
-        "metrics total_revenue by customer_id__country order by -total_revenue "
+        "metrics total_revenue by customer.country order by -total_revenue "
         "limit 10"
     )
     assert ca.custom_analysis_exists(database)

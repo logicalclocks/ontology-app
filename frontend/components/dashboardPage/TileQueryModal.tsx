@@ -47,12 +47,13 @@ const TileSource = ({ tile }: { tile: DashboardTile }) => {
 };
 
 /**
- * What produced a tile: its semantic query with the SQL the semantic layer
- * planned, as the chat shows an answer's, and the conversation it came from.
+ * What produced a tile: its semantic query with the MetricFlow SQL sent for it
+ * and the SQL the semantic layer compiled, as the chat shows an answer's, and
+ * the conversation it came from.
  */
 export const TileQueryModal = ({ tile, onClose }: TileQueryModalProps) => {
 	if (tile == null) return null;
-	// A tile whose result is gone still has the request it runs.
+	// A tile the member has no result of still has the request it runs.
 	const query: SemanticQuery = tile.result?.semantic_query ?? {
 		project: '',
 		build: null,

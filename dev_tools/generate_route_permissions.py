@@ -55,6 +55,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     # Whether the app serves the chat of the system's agent deployment.
     "GET /api/agent-chat": ["chat:use"],
+    # Keeps the caller's member token for the questions the agent asks.
+    "POST /api/agent-chat/turn": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],

@@ -13,18 +13,18 @@ const METRICS: TermMetrics = {
 	metrics: [
 		{
 			id: 'm-1',
-			name: 'order_total',
+			name: 'sales_orders.order_total',
 			label: 'Order total',
 			description: 'Sum of order amounts.',
-			type: 'simple',
+			type: 'aggregate',
 			origin: 'generated',
 		},
 		{
 			id: 'm-2',
-			name: 'refund_rate',
+			name: 'sales_orders.refund_rate',
 			label: null,
 			description: null,
-			type: 'ratio',
+			type: 'derived',
 			origin: 'drafted',
 		},
 	],
@@ -33,8 +33,8 @@ const METRICS: TermMetrics = {
 			column_id: 'c-1',
 			column_name: 'status',
 			table_id: 't-1',
-			table_name: 'orders',
-			dimension: 'order__status',
+			table_name: 'sales_orders',
+			dimension: 'sales_orders.status',
 		},
 	],
 };
@@ -53,18 +53,20 @@ describe('TermMetricsSection', () => {
 		expect(getMetrics).toHaveBeenCalledWith('term-1');
 		const [labelled, unlabelled] = within(metrics).getAllByRole('listitem');
 		expect(labelled.textContent).toContain('Order total');
-		expect(within(labelled).getByText('order_total').className).toContain('font-mono');
-		expect(labelled.textContent).toContain('simple');
+		expect(within(labelled).getByText('sales_orders.order_total').className).toContain(
+			'font-mono',
+		);
+		expect(labelled.textContent).toContain('aggregate');
 		expect(labelled.textContent).toContain('generated');
 		expect(labelled.textContent).toContain('Sum of order amounts.');
 		// Without a label the name is the title, shown once.
-		expect(within(unlabelled).getAllByText('refund_rate')).toHaveLength(1);
-		expect(unlabelled.textContent).toContain('ratio');
+		expect(within(unlabelled).getAllByText('sales_orders.refund_rate')).toHaveLength(1);
+		expect(unlabelled.textContent).toContain('derived');
 		expect(unlabelled.textContent).toContain('drafted');
 
 		const dimensions = screen.getByRole('list', { name: 'Dimensions' });
-		expect(dimensions.textContent).toContain('order__status');
-		expect(dimensions.textContent).toContain('column status of table orders');
+		expect(dimensions.textContent).toContain('sales_orders.status');
+		expect(dimensions.textContent).toContain('column status of table sales_orders');
 		expect(screen.getByText('Metrics (2)')).toBeTruthy();
 		expect(screen.getByText('Dimensions (1)')).toBeTruthy();
 		expect(screen.queryByRole('button')).toBeNull();

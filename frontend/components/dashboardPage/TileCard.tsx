@@ -15,6 +15,7 @@ import { DynamicTable } from '@/components/chatPage/DynamicTable';
 import { ChartBlock, parseChartSpec, parseKpiSpec } from '@/components/ResultChart';
 import { ButtonTheme, Size } from '@/enums/button';
 import { TabsVariant } from '@/enums/tabs';
+import { ColumnLabels, useColumnLabels } from '@/lib/columnLabels';
 import { t, tx } from '@/lib/i18n';
 import type { ParsedTable } from '@/lib/parseSqlResponse';
 import type { DashboardTile, DashboardTileResult } from '@/types/dashboard';
@@ -31,6 +32,8 @@ export type TileCardProps = {
 	onRemove: () => void;
 };
 
+const NO_LABELS: Readonly<Record<string, string>> = {};
+
 const toTable = ({ columns, rows }: DashboardTileResult): ParsedTable => ({
 	columns,
 	rows: rows.map((row) =>
@@ -41,15 +44,17 @@ const toTable = ({ columns, rows }: DashboardTileResult): ParsedTable => ({
 });
 
 const rowsText = (result: DashboardTileResult): string => {
-	const total = result.semantic_query.rows ?? result.rows.length;
-	if (result.semantic_query.cut) {
-		return t('dashboard.tile.rowsCut', { shown: result.rows.length, total });
-	}
+	const { cut, truncated, rows } = result.semantic_query;
+	const total = rows ?? result.rows.length;
+	// The gateway's row cap leaves the query's total unknown.
+	if (cut && truncated) return t('dashboard.tile.rowsPart', { count: result.rows.length });
+	if (cut) return t('dashboard.tile.rowsCut', { shown: result.rows.length, total });
 	return t('dashboard.tile.rows', { count: total });
 };
 
 const ResultTable = ({ result }: { result: DashboardTileResult }) => {
 	const table = useMemo(() => toTable(result), [result]);
+	const labels = useColumnLabels();
 	if (table.rows.length === 0) {
 		return <p className="text-sm text-muted-foreground">{t('dashboard.tile.noRows')}</p>;
 	}
@@ -57,7 +62,7 @@ const ResultTable = ({ result }: { result: DashboardTileResult }) => {
 		const [column] = table.columns;
 		return (
 			<p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-				<span className="text-muted-foreground">{column}</span>
+				<span className="text-muted-foreground">{labels[column] ?? column}</span>
 				<span className="text-2xl font-semibold text-foreground tabular-nums">
 					{table.rows[0][column]}
 				</span>
@@ -85,8 +90,8 @@ const Notice = ({ children }: { children: ReactNode }) => (
 );
 
 /**
- * One tile of the dashboard: a saved answer's chart or table, when it was
- * refreshed, and what can be done with it.
+ * One tile of the dashboard: a saved answer's chart or table as the member's
+ * own refresh returned it, when that was, and what can be done with it.
  */
 export const TileCard = ({
 	tile,
@@ -292,10 +297,14 @@ export const TileCard = ({
 							{t('common.actions.refresh')}
 						</Button>
 					</div>
-				) : hasChart && shown === 'chart' && chartRaw != null ? (
-					<ChartBlock raw={chartRaw} dataToggle={false} />
 				) : (
-					<ResultTable result={result} />
+					<ColumnLabels value={result.semantic_query.labels ?? NO_LABELS}>
+						{hasChart && shown === 'chart' && chartRaw != null ? (
+							<ChartBlock raw={chartRaw} dataToggle={false} />
+						) : (
+							<ResultTable result={result} />
+						)}
+					</ColumnLabels>
 				)}
 			</div>
 

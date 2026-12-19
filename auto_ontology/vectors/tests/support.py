@@ -231,7 +231,13 @@ def seed_shop() -> dict[str, str]:
     )
     ids["Orphan"] = node("Term", name="Orphan", description="Belongs nowhere.")
 
-    query = {"database": "shop", "metrics": ["order_count"], "group_by": ["month"]}
+    query = {
+        "database": "shop",
+        "table": "orders",
+        "metrics": ["order_count"],
+        "group_by": ["month"],
+        "sql": "SELECT month AS month,\n  AGG(order_count) AS order_count FROM orders",
+    }
     ids["orders by month"] = node(
         "CustomAnalysis",
         name="orders by month",
@@ -253,7 +259,7 @@ def seed_shop() -> dict[str, str]:
             "name": "order_count",
             "label": "Orders",
             "description": "Distinct orders.",
-            "type": "simple",
+            "type": "aggregate",
             "origin": "generated",
             "build_id": 7,
             "fingerprint": "f1",

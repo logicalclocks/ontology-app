@@ -20,7 +20,11 @@ from typing import Any
 
 import pandas as pd
 
-from auto_ontology.hopsworks.semantic_project import QueryRequest
+from auto_ontology.hopsworks.semantic_project import (
+    Catalog,
+    QueryRequest,
+    split_grain,
+)
 from auto_ontology.retrieval.semantic_chat import graph_queries, plan
 from auto_ontology.retrieval.visualization.chart_specs import build_chart_spec
 from auto_ontology.retrieval.visualization.helpers import (
@@ -46,7 +50,8 @@ ABOUT_CHARS = 20_000
 TITLE_CHARS = 80
 #: Chart types that split a second group-by into series when none is named.
 _SPLIT = frozenset({"bar", "grouped-bar", "line", "area"})
-_GRAINS = frozenset("day week month quarter year".split())
+#: A date as a result writes it.
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]|\Z)")
 #: A figure a text states: a number not inside a word, with what scales it.
 _FIGURE = re.compile(
     r"(?<![\w.])(-?\d+(?:,\d{3})*(?:\.\d+)?)"
@@ -65,8 +70,8 @@ _SCALE = {
 def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
     """The earlier turns of ``history``, oldest first, as the router hands
     them to the chat (``question``, ``response``, ``semantic_query`` with its
-    ``kind`` and ``request``, or ``graph`` for a graph answer, ``message_id``
-    and ``shown``), each numbered from 1."""
+    ``kind`` and ``request``, or ``graph`` for a graph answer, and ``cut``;
+    ``message_id`` and ``shown``), each numbered from 1."""
     found = []
     for number, turn in enumerate(history, start=1):
         semantic = turn.get("semantic_query") or {}
@@ -96,6 +101,7 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
                 if isinstance(source, Mapping)
                 else None,
                 graph=graph if isinstance(graph, Mapping) else None,
+                cut=semantic.get("cut"),
             )
         )
     return found
@@ -110,7 +116,9 @@ def drawn(turn: plan.Earlier, shown: str) -> str:
     """The text of a redraw of ``turn`` as ``shown``."""
     return (
         f'Here is the result of "{turn.subject}" again, as {plan.shown_as(shown)}, '
-        f"drawn from the {plural(len(turn.rows), 'row')} it showed; no query was run."
+        f"drawn from the {plural(len(turn.rows), 'row')} it showed"
+        + (", a part of what its query has" if turn.cut else "")
+        + "; no query was run."
     )
 
 
@@ -135,8 +143,10 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
 
-def _time(name: str) -> bool:
-    return name.startswith("metric_time") or name.rpartition("__")[2] in _GRAINS
+def _time(values: Iterable[Any]) -> bool:
+    """Whether ``values`` are dates, as a result writes them."""
+    known = [str(value) for value in values if value is not None and value == value]
+    return bool(known) and all(_DATE.match(value) for value in known)
 
 
 def chart(turn: plan.Earlier, asked: plan.ChartAsked) -> dict[str, Any] | str:
@@ -155,7 +165,8 @@ def chart(turn: plan.Earlier, asked: plan.ChartAsked) -> dict[str, Any] | str:
     numeric = [
         c
         for c in columns
-        if not _time(c) and bool(pd.to_numeric(frame[c], errors="coerce").notna().all())
+        if not _time(frame[c])
+        and bool(pd.to_numeric(frame[c], errors="coerce").notna().all())
     ]
     measures = metrics or numeric[-1:]
     if turn.graph is not None:
@@ -187,7 +198,8 @@ def chart(turn: plan.Earlier, asked: plan.ChartAsked) -> dict[str, Any] | str:
         x, y = y, x
     if x is None:
         x = next(
-            (c for c in dimensions if _time(c)), dimensions[0] if dimensions else None
+            (c for c in dimensions if _time(frame[c])),
+            dimensions[0] if dimensions else None,
         )
     if y is None:
         y = measures[0] if measures else None
@@ -222,33 +234,35 @@ class _NotThere(Exception):
 def definitions(
     request: QueryRequest | None,
     columns: Sequence[str],
-    metrics: Iterable[Any],
-    group_bys: Iterable[Any],
+    catalog: Catalog,
 ) -> list[str]:
-    """The definitions of the metrics and group-bys ``request`` and
-    ``columns`` name, as the served build lists them: name, label and
-    description; a group-by with a grain by its time group-by."""
-    named = list(dict.fromkeys([*(request.columns() if request else ()), *columns]))
-    by_metric = {m.name: m for m in metrics}
-    by_group_by = {g.name: g for g in group_bys}
+    """The definitions of the metrics and group-bys of ``request`` behind
+    ``columns`` and its own, as ``catalog``, the served build's, lists them:
+    the column, the field it reads, and that field's label and
+    description."""
+    asked = request.asked_as() if request is not None else {}
+    table = catalog.table(request.table if request else None)
+    if table is None:
+        return []
+    fields = {g.name: g for g in catalog.group_bys(table.name)}
     lines = []
-    for name in named:
-        base, _, grain = name.rpartition("__")
-        found: Any = None
-        if name in by_metric:
-            found, what = by_metric[name], "metric"
-        elif name in by_group_by:
-            found, what = by_group_by[name], "group-by"
-        elif grain in _GRAINS and base in by_group_by:
-            found, what = by_group_by[base], f"group-by, by {grain}"
+    for column in dict.fromkeys([*asked, *columns]):
+        name = asked.get(column)
+        if name is None:
+            continue
+        path, grain = split_grain(name)
+        found: Any = table.field(name) if name in request.metrics else fields.get(path)
         if found is None:
             continue
+        what = "metric" if name in request.metrics else f"group-by {path}"
+        if grain:
+            what += f", by {grain}"
         text = ". ".join(
             part.strip().rstrip(".")
             for part in (found.label, found.description)
             if part and part.strip() and part.strip() != name
         )
-        lines.append(f"- {name} ({what})" + (f": {text}." if text else ""))
+        lines.append(f"- {column} ({what})" + (f": {text}." if text else ""))
     return lines
 
 
@@ -264,6 +278,8 @@ def _rows_text(turn: plan.Earlier) -> str:
     head = f"Rows ({len(turn.rows)}"
     if len(kept) < len(turn.rows):
         head += f", the first {len(kept)} shown here"
+    if turn.cut:
+        head += ", only a part of what the query has: say so when it matters"
     return f"{head}):\n" + "\n".join(kept)
 
 
