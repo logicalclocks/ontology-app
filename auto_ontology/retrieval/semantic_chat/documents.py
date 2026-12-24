@@ -26,7 +26,8 @@ a passage one cites. Nor is a passage of a document the path guard refuses
 now, or whose entry it refuses, or one its statements cite, so a statement
 only such documents make is left out. What is offered is bounded: at most
 :data:`MAX_PASSAGES` passages, each shown up to :data:`PASSAGE_CHARS`
-characters, and :data:`MAX_ITEMS` statements, each up to :data:`ITEM_CHARS`.
+characters, and :data:`MAX_ITEMS` statements, each up to :data:`ITEM_CHARS`;
+a prompt with less room keeps the first passages that fit (:func:`fitted_to`).
 """
 
 from __future__ import annotations
@@ -35,12 +36,13 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from auto_ontology.documents.sources import refused_now
 from auto_ontology.documents.store import DocumentStore, PassageRow
 from auto_ontology.store.context import GraphContextError
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,8 @@ class Offered:
     project_id: int | None = None
     #: Why a part of the retrieval did not run, for the step's thought.
     skipped: list[str] = field(default_factory=list)
+    #: The passages found that a prompt had no room for (:func:`fitted_to`).
+    left_out: int = 0
 
     def __bool__(self) -> bool:
         return bool(self.passages)
@@ -444,7 +448,40 @@ def prompt_part(offered: Offered) -> str:
                 f"{item.label} {item.kind} {clip(item.name, 200)!r} "
                 f"({item.state}; {cites})" + (f": {text}" if text else "")
             )
+    if offered.left_out:
+        lines.append(
+            f"({plural(offered.left_out, 'more passage')} found, left out for length)"
+        )
     return "\n".join(lines)
+
+
+def fitted_to(offered: Offered, budget: int) -> Offered:
+    """``offered`` with the passages, in order, whose part of a prompt
+    (:func:`prompt_part`) fits ``budget`` characters, and the statements of
+    those passages, each citing only them; the others counted in
+    ``left_out``. At least one passage is kept."""
+    kept: list[OfferedPassage] = []
+    for passage in offered.passages:
+        trial = _with(offered, [*kept, passage])
+        if kept and len(prompt_part(trial)) > budget:
+            break
+        kept.append(passage)
+    return _with(offered, kept)
+
+
+def _with(offered: Offered, passages: list[OfferedPassage]) -> Offered:
+    numbers = {passage.number for passage in passages}
+    items = [
+        replace(item, passages=tuple(n for n in item.passages if n in numbers))
+        for item in offered.items
+        if numbers.intersection(item.passages)
+    ]
+    return replace(
+        offered,
+        passages=passages,
+        items=items,
+        left_out=offered.left_out + len(offered.passages) - len(passages),
+    )
 
 
 def configured() -> DocumentRetriever | None:
@@ -488,5 +525,6 @@ __all__ = [
     "OfferedItem",
     "OfferedPassage",
     "configured",
+    "fitted_to",
     "prompt_part",
 ]

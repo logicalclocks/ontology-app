@@ -30,11 +30,13 @@ const question = (
 		database: 'wwi_orders',
 		name: id.replace('-', '_'),
 		question: name,
+		table: 'sales_orders',
 		metrics: ['order_count'],
-		group_by: ['customer_id__city'],
+		group_by: ['customer.city.name'],
 		where: [],
 		order_by: [],
 		limit: null,
+		sql: `SELECT AGG(order_count) AS order_count FROM sales_orders -- ${id}`,
 		why: null,
 		source: 'model',
 		model: 'm',
@@ -125,7 +127,14 @@ describe('the Analysis page', () => {
 		fireEvent.click(name);
 
 		expect(name.getAttribute('aria-expanded')).toBe('true');
-		expect(within(row('Pick waves by week')).getByText(/Semantic layer query/)).toBeTruthy();
+		const opened = within(row('Pick waves by week'));
+		expect(opened.getByText(/Semantic layer query/)).toBeTruthy();
+		expect(opened.getByText('Table').nextElementSibling?.textContent).toBe('sales_orders');
+		expect(opened.getByText('MetricFlow SQL')).toBeTruthy();
+		expect(row('Pick waves by week').textContent).toContain('FROM sales_orders -- q-picks');
+		expect(opened.getByText('Grouped by').nextElementSibling?.textContent).toBe(
+			'customer.city.name',
+		);
 	});
 
 	it('certifies every question selected in one request and shows them certified in place', async () => {

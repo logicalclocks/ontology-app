@@ -11,7 +11,7 @@ import hmac
 import time
 
 import pytest
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
 from auto_ontology.hopsworks import identity
@@ -50,6 +50,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "route_permissions",
         lambda: {
             "GET /api/terms": frozenset({"catalog:read"}),
+            "GET /api/terms/token": frozenset({"catalog:read"}),
             "POST /api/chat/completions": frozenset({"chat:use"}),
             "GET /api/columns/{}": frozenset({"catalog:read"}),
             "GET /api/tags": frozenset({"catalog:read"}),
@@ -87,6 +88,10 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
                 }
             ]
         }
+
+    @api.get("/terms/token")
+    def token(request: Request) -> dict:
+        return {"token": authz.member_token(request)}
 
     @api.get("/tags")
     def tags() -> dict:
@@ -179,6 +184,23 @@ def test_a_failed_member_lookup_costs_only_the_author_name(
     response = client.get("/api/tags", headers=_signed("owner"))
     assert response.status_code == 200
     assert response.json()["data"][0]["created_by_user"] is None
+
+
+def test_a_request_carries_the_member_token_hopsworks_sent_with_it(
+    client: TestClient,
+) -> None:
+    path = "/api/terms/token"
+    sent = {**_signed("scientist"), "X-Hopsworks-User-Token": "t-1"}
+    assert client.get(path, headers=sent).json() == {"token": "t-1"}
+    # The next request without one is not given it.
+    missing = client.get(path, headers=_signed("scientist"))
+    assert missing.status_code == 401
+    assert "no member token for the semantic layer" in missing.json()["detail"]
+    empty = {**_signed("scientist"), "X-Hopsworks-User-Token": ""}
+    assert client.get(path, headers=empty).status_code == 401
+    # A token names nobody: the signature does.
+    unsigned = client.get(path, headers={"X-Hopsworks-User-Token": "t-1"})
+    assert unsigned.status_code == 401
 
 
 @pytest.mark.parametrize(

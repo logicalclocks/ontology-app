@@ -1,0 +1,1 @@
+import{a as e}from"./i18n-BgyCXNvX.js";var t=e=>`dashboard/tiles/${encodeURIComponent(e)}`,n={get:(t=!0)=>e.get(`dashboard`,t?{}:{results:!1}),addTile:(t,n)=>e.post(`dashboard/tiles`,{conversation_id:t,message_id:n}),renameTile:(n,r)=>e.patch(t(n),{title:r}),removeTile:n=>e.delete(t(n)),refreshTile:n=>e.post(`${t(n)}/refresh`)};export{n as t};

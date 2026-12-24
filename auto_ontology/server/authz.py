@@ -24,8 +24,16 @@ routes in :data:`AUTHOR_PATHS` each such row also gets ``created_by_user``,
 member, or ``None`` for an account that is no longer one.
 
 The system's chat agent asks for a member with its own signature
-(:mod:`auto_ontology.agent.link`), which is taken on :data:`AGENT_PATHS` only:
-there the member the agent names is the caller, with their own project role.
+(:mod:`auto_ontology.agent.link`), which is taken on :data:`AGENT_PATHS` only,
+and only with a live session the member's chat page had the app make
+(:mod:`auto_ontology.server.agent_chat.turns`): there the member the agent
+names, who must be the session's, is the caller, with their own project role.
+
+Every query of the semantic layer runs as the member who asked, with the
+member's token: the one Hopsworks sends with the request in
+:data:`TOKEN_HEADER`, or, for a question the agent asks, the one the app
+keeps under the request's session. :func:`member_token` gives it to a route
+and refuses one without it.
 
 For local runs without the proxy, ``ONTOLOGY_DEV_USER`` (and optionally
 ``ONTOLOGY_DEV_ROLE``, default ``admin``) names the caller; it is refused when
@@ -56,6 +64,7 @@ from auto_ontology.hopsworks.identity import (
     member_roles,
 )
 from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns as agent_turns
 from auto_ontology.server.users.permissions import permissions_for_role
 
 logger = logging.getLogger(__name__)
@@ -72,6 +81,11 @@ AGENT_PATHS = frozenset(
         "/api/custom-analyses/suggestions",
     }
 )
+
+#: The member's token for the semantic layer, a JWT of audience ``semantic``
+#: that the Hopsworks app proxy adds to a member's request for an app with
+#: semantic access, replacing any value a client sent.
+TOKEN_HEADER = "x-hopsworks-user-token"
 
 #: Routes whose rows carry ``created_by``, ``modified_by`` or ``tagged_by``.
 AUTHOR_PATHS = ("/api/tags", "/api/rules", "/api/sql-attributes/", "/api/terms/")
@@ -104,17 +118,24 @@ def _dev_caller() -> Caller | None:
 def _agent_caller(request: Request) -> Caller | None:
     """The member the chat agent asks for, or ``None`` for a request the
     agent did not sign. Raises :class:`IdentityError` for one it signed that
-    is refused: outside :data:`AGENT_PATHS`, badly signed, or for a member
-    the project does not have."""
+    is refused: outside :data:`AGENT_PATHS`, badly signed, without a live
+    session made for that member, or for a member the project does not
+    have."""
     if not agent_link.signed(request.headers):
         return None
     if request.url.path not in AGENT_PATHS:
         raise IdentityError("the chat agent may not call this route")
     username = agent_link.verify(request.headers, agent_chat.key())
+    if agent_turns.token(username, _agent_session(request)) is None:
+        raise IdentityError(NO_AGENT_TOKEN)
     role = member_roles.role(username)
     if role is None:
         raise IdentityError(f"{username} is not a member of this project")
     return Caller(username=username, role=role)
+
+
+def _agent_session(request: Request) -> str | None:
+    return request.headers.get(agent_link.SESSION_HEADER) or None
 
 
 def may_read_values(caller: Caller) -> bool:
@@ -166,7 +187,10 @@ def _with_authors(payload: Any) -> Any:
 
 
 class IdentityMiddleware(BaseHTTPMiddleware):
-    """Sets ``request.state.caller``, or answers 401/403 itself."""
+    """Sets ``request.state.caller``, ``request.state.member_token``, the
+    proxy's :data:`TOKEN_HEADER` (never one on a request the agent signed),
+    and ``request.state.agent_session``, the session a request the agent
+    signed carries; or answers 401/403 itself."""
 
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
@@ -174,9 +198,11 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         if request.url.path in OPEN_PATHS:
             return await call_next(request)
         caller = _dev_caller()
+        agent = None
         if caller is None:
             try:
-                caller = _agent_caller(request) or caller_from(request.headers)
+                agent = _agent_caller(request)
+                caller = agent or caller_from(request.headers)
             except IdentityError as exc:
                 logger.warning(
                     "Refused %s %s: %s", request.method, request.url.path, exc
@@ -184,6 +210,12 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 status = 403 if "not a member" in str(exc) else 401
                 return JSONResponse({"detail": str(exc)}, status_code=status)
         request.state.caller = caller
+        request.state.agent_session = (
+            _agent_session(request) if agent is not None else None
+        )
+        request.state.member_token = (
+            None if agent is not None else request.headers.get(TOKEN_HEADER) or None
+        )
         response = await call_next(request)
         strip = not may_read_values(caller)
         authors = request.url.path.startswith(AUTHOR_PATHS)
@@ -209,6 +241,40 @@ def current_caller(request: Request) -> Caller:
     if caller is None:
         raise HTTPException(status_code=401, detail="No verified caller")
     return caller
+
+
+#: Why a request is refused that would query the semantic layer without a
+#: member token.
+NO_MEMBER_TOKEN = (
+    "This request carries no member token for the semantic layer, so its query "
+    "cannot run as you: open the ontology app through Hopsworks, and ask a Data "
+    "owner to give the app semantic access if it has none"
+)
+#: The same for a question of the chat agent, which shows it to the member.
+NO_AGENT_TOKEN = (
+    "The ontology app keeps no member token of yours, so this question cannot "
+    "run as you: ask it again on the ontology app's Chat page, which has the "
+    "app keep one while it is open, and ask a Data owner to give the app "
+    "semantic access if it has none"
+)
+
+
+def member_token(request: Request) -> str:
+    """The token the caller's queries of the semantic layer are sent with:
+    the one Hopsworks sent with the request, or for a question the agent
+    asks, the one the app keeps under the request's session. Raises 401
+    when there is none."""
+    caller = current_caller(request)
+    session = getattr(request.state, "agent_session", None)
+    if session is not None:
+        found = agent_turns.token(caller.username, session)
+        detail = NO_AGENT_TOKEN
+    else:
+        found = getattr(request.state, "member_token", None)
+        detail = NO_MEMBER_TOKEN
+    if not found:
+        raise HTTPException(status_code=401, detail=detail)
+    return found
 
 
 #: What the system's owner, the member the app runs as, holds whatever their

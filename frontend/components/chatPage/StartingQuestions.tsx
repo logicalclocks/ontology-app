@@ -22,8 +22,8 @@ const byCertification = (a: CustomAnalysis, b: CustomAnalysis) =>
 	Number(b.state === AnalysisState.Certified) - Number(a.state === AnalysisState.Certified);
 
 /**
- * The certified and suggested questions, each answered by its saved query in
- * the semantic layer when picked. Renders nothing while they load, when there
+ * The certified and suggested questions, each answered by its query of the
+ * semantic layer when picked. Renders nothing while they load, when there
  * are none, and when they cannot be read.
  */
 export const StartingQuestions = ({ disabled, onPick }: StartingQuestionsProps) => {

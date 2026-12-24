@@ -2,672 +2,169 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# The semantic project the generator published for the wwi example on a cluster
-# (P3, compile 4: models/generated.yml of build 5140), after two PII tags that
-# had cost the customer key and the state name were taken off. Through it the
-# semantic layer answered the five example questions. The chat tests serve its
-# metrics and group-bys from a fake gateway.
-# Generated from the ontology of system sales-ontology-p3. Each publication replaces
+# What the generator makes of semantic_fakes.wwi_schema() with the proposals of
+# semantic_fakes.wwi_model().
+#
+# Generated from the ontology of system wwi. Each publication replaces
 # this file whole: write your own definitions in another file under models/.
-version: 2
-semantic_models:
-- name: sales_cities
-  label: City
-  description: A city and its core identifying and descriptive details.
-  model: ref('sales_cities')
-  config:
+knowledge:
+  datasets:
+  - name: sales_cities
+    label: City
+    source: ref('sales_cities')
     meta:
       hopsworks:
         feature_group: sales_cities
         version: 1
       ontology:
         proposed: true
-  entities:
-  - name: city
-    type: primary
-    expr: city_id
-  - name: state_province
-    type: foreign
-    expr: state_province_id
-  dimensions:
-  - name: city_name
-    label: City Name
-    description: City name.
-    type: categorical
-    expr: name
-  - name: population
-    label: Population
-    description: Total number of people living in the city.
-    type: categorical
-  measures:
-  - name: city_count
-    label: City count
-    description: The number of distinct city_id values of sales_cities.
-    agg: count_distinct
-    expr: city_id
-  - name: total_population
-    label: Total Population
-    description: The total population across the selected cities.
-    agg: sum
-    expr: population
-  - name: average_population
-    label: Average Population
-    description: The average population of the selected cities.
-    agg: average
-    expr: population
-  - name: min_population
-    label: Minimum Population
-    description: The smallest population among the selected cities.
-    agg: min
-    expr: population
-  - name: max_population
-    label: Maximum Population
-    description: The largest population among the selected cities.
-    agg: max
-    expr: population
-- name: sales_crm_accounts
-  label: Account
-  description: A customer or prospect account record tracked in the sales CRM.
-  model: ref('sales_crm_accounts')
-  config:
+    primary_key:
+    - city_id
+    relationships:
+    - name: state_province
+      target: sales_state_provinces
+      key:
+      - name: state_province_id
+        expr: state_province_id
+    calculations:
+    - name: city_count
+      label: City count
+      description: The number of distinct city_id values of sales_cities.
+      expr: COUNT(DISTINCT city_id)
+  - name: sales_crm_accounts
+    label: CRM Account
+    source: ref('sales_crm_accounts')
     meta:
       hopsworks:
         feature_group: sales_crm_accounts
         version: 1
       ontology:
         proposed: true
-  entities:
-  - name: account
-    type: primary
-    expr: account_id
-  dimensions:
-  - name: company_name
-    label: Company Name
-    description: Name of the company associated with the account.
-    type: categorical
-  - name: country
-    label: Country
-    description: Country associated with the account, using country names or abbreviations such as United States or US.
-    type: categorical
-  - name: account_manager
-    label: Account Manager
-    description: Name of the account manager responsible for the account.
-    type: categorical
-  measures:
-  - name: account_count
-    label: Account count
-    description: The number of distinct account_id values of sales_crm_accounts.
-    agg: count_distinct
-    expr: account_id
-- name: sales_customers
-  label: Customer
-  description: A person or business that purchases goods or services and may have an assigned credit account.
-  model: ref('sales_customers')
-  config:
+    primary_key:
+    - account_id
+    calculations:
+    - name: account_count
+      label: CRM Account count
+      description: The number of distinct account_id values of sales_crm_accounts.
+      expr: COUNT(DISTINCT account_id)
+  - name: sales_customers
+    label: Customer
+    source: ref('sales_customers')
     meta:
       hopsworks:
         feature_group: sales_customers
         version: 1
       ontology:
         proposed: true
-  defaults:
-    agg_time_dimension: account_opened
-  entities:
-  - name: customer
-    type: primary
-    expr: customer_id
-  - name: city
-    type: foreign
-    expr: city_id
-  dimensions:
-  - name: customer_category
-    label: Customer Category
-    description: Customer’s business category, such as Novelty Shop, Corporate, Supermarket, Gift Store, or Computer Store.
-    type: categorical
-    expr: category
-  - name: account_opened
-    label: Account Opened
-    description: Date the customer account was opened, in YYYY-MM-DD format.
-    type: time
-    type_params:
-      time_granularity: day
-  - name: credit_limit
-    label: Credit Limit
-    description: Maximum credit amount allowed on the customer account.
-    type: categorical
-  measures:
-  - name: customer_count
-    label: Customer count
-    description: The number of distinct customer_id values of sales_customers.
-    agg: count_distinct
-    expr: customer_id
-  - name: total_credit_limit
-    label: Total Credit Limit
-    description: The total credit amount available across customer accounts.
-    agg: sum
-    expr: credit_limit
-  - name: average_credit_limit
-    label: Average Credit Limit
-    description: The average maximum credit amount allowed on customer accounts.
-    agg: average
-    expr: credit_limit
-  - name: min_credit_limit
-    label: Minimum Credit Limit
-    description: The smallest maximum credit amount allowed on a customer account.
-    agg: min
-    expr: credit_limit
-  - name: max_credit_limit
-    label: Maximum Credit Limit
-    description: The largest maximum credit amount allowed on a customer account.
-    agg: max
-    expr: credit_limit
-- name: sales_order_lines
-  label: Sales Order Line
-  description: A single line item on a sales order, including the quantity and unit price for the ordered item.
-  model: ref('sales_order_lines')
-  config:
+        time: account_opened
+        time_reason: it is the only one
+    primary_key:
+    - customer_id
+    relationships:
+    - name: city
+      target: sales_cities
+      key:
+      - name: city_id
+        expr: city_id
+    calculations:
+    - name: customer_count
+      label: Customer count
+      description: The number of distinct customer_id values of sales_customers.
+      expr: COUNT(DISTINCT customer_id)
+  - name: sales_order_lines
+    label: Order Line
+    source: ref('sales_order_lines')
     meta:
       hopsworks:
         feature_group: sales_order_lines
         version: 1
       ontology:
         proposed: true
-        time: order__order_date
+        time: sales_orders.order_date
         time_reason: it is the only one
-  entities:
-  - name: order_line
-    type: primary
-    expr: order_line_id
-  - name: order
-    type: foreign
-    expr: order_id
-  - name: product
-    type: foreign
-    expr: product_id
-  dimensions:
-  - name: quantity
-    label: Quantity
-    description: Number of units ordered on the sales order line.
-    type: categorical
-  - name: unit_price
-    label: Unit Price
-    description: Price charged per unit on the sales order line, shown as a decimal with two decimal places.
-    type: categorical
-  measures:
-  - name: order_line_count
-    label: Sales Order Line count
-    description: The number of distinct order_line_id values of sales_order_lines.
-    agg: count_distinct
-    expr: order_line_id
-    agg_time_dimension: order__order_date
-  - name: total_quantity
-    label: Total Quantity
-    description: The total number of units ordered across sales order lines.
-    agg: sum
-    expr: quantity
-    agg_time_dimension: order__order_date
-  - name: average_quantity
-    label: Average Quantity
-    description: The average number of units ordered per sales order line.
-    agg: average
-    expr: quantity
-    agg_time_dimension: order__order_date
-  - name: average_unit_price
-    label: Average Unit Price
-    description: The average price charged per unit across sales order lines.
-    agg: average
-    expr: unit_price
-    agg_time_dimension: order__order_date
-  - name: total_line_amount
-    label: Total Line Amount
-    description: The total sales amount from sales order lines based on quantity multiplied by unit price.
-    agg: sum
-    expr: quantity * unit_price
-    agg_time_dimension: order__order_date
-  - name: average_line_amount
-    label: Average Line Amount
-    description: The average sales amount per sales order line based on quantity multiplied by unit price.
-    agg: average
-    expr: quantity * unit_price
-    agg_time_dimension: order__order_date
-- name: sales_orders
-  label: Sales Order
-  description: A customer sales order record capturing the order’s identity, date, assigned salesperson, and current status.
-  model: ref('sales_orders')
-  config:
+    primary_key:
+    - order_line_id
+    relationships:
+    - name: sales_orders
+      target: sales_orders
+      key:
+      - name: order_id
+        expr: order_id
+    - name: product
+      target: sales_products
+      key:
+      - name: product_id
+        expr: product_id
+    calculations:
+    - name: order_line_count
+      label: Order Line count
+      description: The number of distinct order_line_id values of sales_order_lines.
+      expr: COUNT(DISTINCT order_line_id)
+    - name: revenue
+      label: Revenue
+      description: The sum of quantity * unit_price.
+      expr: SUM(quantity * unit_price)
+    - name: units
+      label: Units
+      description: The sum of quantity.
+      expr: SUM(quantity)
+    - name: average_unit_price
+      label: Average unit price
+      description: Revenue over units sold.
+      expr: CAST(AGG(revenue) AS DOUBLE) / NULLIF(AGG(units), 0)
+  - name: sales_orders
+    label: Sales Order
+    source: ref('sales_orders')
     meta:
       hopsworks:
         feature_group: sales_orders
         version: 1
       ontology:
         proposed: true
-  defaults:
-    agg_time_dimension: order_date
-  entities:
-  - name: order
-    type: primary
-    expr: order_id
-  - name: customer
-    type: foreign
-    expr: customer_id
-  dimensions:
-  - name: order_date
-    label: Order Date
-    description: The date the customer placed the order, shown in YYYY-MM-DD format.
-    type: time
-    type_params:
-      time_granularity: day
-  - name: salesperson
-    label: Salesperson
-    description: The name of the salesperson assigned to the sales order.
-    type: categorical
-  - name: status
-    label: Status
-    description: The current fulfillment status of the sales order.
-    type: categorical
-  measures:
-  - name: order_count
-    label: Sales Order count
-    description: The number of distinct order_id values of sales_orders.
-    agg: count_distinct
-    expr: order_id
-  - name: sales_orders_order_count
-    label: Order Count
-    description: Counts the number of sales orders.
-    agg: count
-    expr: order_id
-- name: sales_products
-  label: Product
-  description: A product offered for sale, including its descriptive and inventory-related details.
-  model: ref('sales_products')
-  config:
+        time: order_date
+        time_reason: it is the only one
+    primary_key:
+    - order_id
+    relationships:
+    - name: customer
+      target: sales_customers
+      key:
+      - name: customer_id
+        expr: customer_id
+    calculations:
+    - name: order_count
+      label: Sales Order count
+      description: The number of distinct order_id values of sales_orders.
+      expr: COUNT(DISTINCT order_id)
+  - name: sales_products
+    label: Product
+    source: ref('sales_products')
     meta:
       hopsworks:
         feature_group: sales_products
         version: 1
       ontology:
         proposed: true
-  entities:
-  - name: product
-    type: primary
-    expr: product_id
-  dimensions:
-  - name: product_name
-    label: Product Name
-    description: Product name.
-    type: categorical
-    expr: name
-  - name: product_category
-    label: Product Category
-    description: Product category, such as Toys, Novelty, Clothing, Packaging, or Mugs.
-    type: categorical
-    expr: category
-  - name: unit_price
-    label: Unit Price
-    description: Unit selling price recorded as a decimal value with two decimal places.
-    type: categorical
-  - name: stock_on_hand
-    label: Stock On Hand
-    description: Number of units currently available in inventory.
-    type: categorical
-  measures:
-  - name: product_count
-    label: Product count
-    description: The number of distinct product_id values of sales_products.
-    agg: count_distinct
-    expr: product_id
-  - name: total_stock_on_hand
-    label: Total Stock On Hand
-    description: The total number of product units currently available in inventory.
-    agg: sum
-    expr: stock_on_hand
-  - name: sales_products_average_unit_price
-    label: Average Unit Price
-    description: The average selling price of products.
-    agg: average
-    expr: unit_price
-  - name: total_unit_price
-    label: Total Unit Price
-    description: The sum of product unit prices across products.
-    agg: sum
-    expr: unit_price
-  - name: min_unit_price
-    label: Minimum Unit Price
-    description: The lowest selling price among products.
-    agg: min
-    expr: unit_price
-  - name: max_unit_price
-    label: Maximum Unit Price
-    description: The highest selling price among products.
-    agg: max
-    expr: unit_price
-- name: sales_state_provinces
-  label: State Province
-  description: Reference data for a state or province, including its identifier, name, and abbreviated code.
-  model: ref('sales_state_provinces')
-  config:
+    primary_key:
+    - product_id
+    calculations:
+    - name: product_count
+      label: Product count
+      description: The number of distinct product_id values of sales_products.
+      expr: COUNT(DISTINCT product_id)
+  - name: sales_state_provinces
+    label: State Province
+    source: ref('sales_state_provinces')
     meta:
       hopsworks:
         feature_group: sales_state_provinces
         version: 1
       ontology:
         proposed: true
-  entities:
-  - name: state_province
-    type: primary
-    expr: state_province_id
-  dimensions:
-  - name: state_province_name
-    label: State Province Name
-    description: Name of the state or province.
-    type: categorical
-    expr: name
-  - name: state_province_code
-    label: State Province Code
-    description: Abbreviated state or province code, such as NY, IL, or CA.
-    type: categorical
-    expr: code
-  - name: country
-    label: country
-    description: Country associated with the state or province record.
-    type: categorical
-  - name: salesterritory
-    label: salesTerritory
-    description: Sales territory associated with the state or province record, such as Northeast or West.
-    type: categorical
-    expr: sales_territory
-  measures:
-  - name: state_province_count
-    label: State Province count
-    description: The number of distinct state_province_id values of sales_state_provinces.
-    agg: count_distinct
-    expr: state_province_id
-metrics:
-- name: city_count
-  label: City count
-  description: The number of distinct city_id values of sales_cities.
-  type: simple
-  type_params:
-    measure: city_count
-- name: total_population
-  label: Total Population
-  description: The total population across the selected cities.
-  type: simple
-  type_params:
-    measure: total_population
-- name: average_population
-  label: Average Population
-  description: The average population of the selected cities.
-  type: simple
-  type_params:
-    measure: average_population
-- name: min_population
-  label: Minimum Population
-  description: The smallest population among the selected cities.
-  type: simple
-  type_params:
-    measure: min_population
-- name: max_population
-  label: Maximum Population
-  description: The largest population among the selected cities.
-  type: simple
-  type_params:
-    measure: max_population
-- name: account_count
-  label: Account count
-  description: The number of distinct account_id values of sales_crm_accounts.
-  type: simple
-  type_params:
-    measure: account_count
-- name: customer_count
-  label: Customer count
-  description: The number of distinct customer_id values of sales_customers.
-  type: simple
-  type_params:
-    measure: customer_count
-- name: total_credit_limit
-  label: Total Credit Limit
-  description: The total credit amount available across customer accounts.
-  type: simple
-  type_params:
-    measure: total_credit_limit
-- name: average_credit_limit
-  label: Average Credit Limit
-  description: The average maximum credit amount allowed on customer accounts.
-  type: simple
-  type_params:
-    measure: average_credit_limit
-- name: min_credit_limit
-  label: Minimum Credit Limit
-  description: The smallest maximum credit amount allowed on a customer account.
-  type: simple
-  type_params:
-    measure: min_credit_limit
-- name: max_credit_limit
-  label: Maximum Credit Limit
-  description: The largest maximum credit amount allowed on a customer account.
-  type: simple
-  type_params:
-    measure: max_credit_limit
-- name: order_line_count
-  label: Sales Order Line count
-  description: The number of distinct order_line_id values of sales_order_lines.
-  type: simple
-  type_params:
-    measure: order_line_count
-- name: total_quantity
-  label: Total Quantity
-  description: The total number of units ordered across sales order lines.
-  type: simple
-  type_params:
-    measure: total_quantity
-- name: average_quantity
-  label: Average Quantity
-  description: The average number of units ordered per sales order line.
-  type: simple
-  type_params:
-    measure: average_quantity
-- name: average_unit_price
-  label: Average Unit Price
-  description: The average price charged per unit across sales order lines.
-  type: simple
-  type_params:
-    measure: average_unit_price
-- name: total_line_amount
-  label: Total Line Amount
-  description: The total sales amount from sales order lines based on quantity multiplied by unit price.
-  type: simple
-  type_params:
-    measure: total_line_amount
-- name: average_line_amount
-  label: Average Line Amount
-  description: The average sales amount per sales order line based on quantity multiplied by unit price.
-  type: simple
-  type_params:
-    measure: average_line_amount
-- name: order_count
-  label: Sales Order count
-  description: The number of distinct order_id values of sales_orders.
-  type: simple
-  type_params:
-    measure: order_count
-- name: sales_orders_order_count
-  label: Order Count
-  description: Counts the number of sales orders.
-  type: simple
-  type_params:
-    measure: sales_orders_order_count
-- name: product_count
-  label: Product count
-  description: The number of distinct product_id values of sales_products.
-  type: simple
-  type_params:
-    measure: product_count
-- name: total_stock_on_hand
-  label: Total Stock On Hand
-  description: The total number of product units currently available in inventory.
-  type: simple
-  type_params:
-    measure: total_stock_on_hand
-- name: sales_products_average_unit_price
-  label: Average Unit Price (Product)
-  description: The average selling price of products.
-  type: simple
-  type_params:
-    measure: sales_products_average_unit_price
-- name: total_unit_price
-  label: Total Unit Price
-  description: The sum of product unit prices across products.
-  type: simple
-  type_params:
-    measure: total_unit_price
-- name: min_unit_price
-  label: Minimum Unit Price
-  description: The lowest selling price among products.
-  type: simple
-  type_params:
-    measure: min_unit_price
-- name: max_unit_price
-  label: Maximum Unit Price
-  description: The highest selling price among products.
-  type: simple
-  type_params:
-    measure: max_unit_price
-- name: state_province_count
-  label: State Province count
-  description: The number of distinct state_province_id values of sales_state_provinces.
-  type: simple
-  type_params:
-    measure: state_province_count
-- name: revenue_per_order
-  label: Revenue per Order
-  description: The average sales amount generated per sales order.
-  type: ratio
-  type_params:
-    numerator: total_line_amount
-    denominator: order_count
-- name: revenue_per_order_line
-  label: Revenue per Order Line
-  description: The average sales amount generated per sales order line.
-  type: ratio
-  type_params:
-    numerator: total_line_amount
-    denominator: order_line_count
-- name: units_per_order
-  label: Units per Order
-  description: The average number of units ordered per sales order.
-  type: ratio
-  type_params:
-    numerator: total_quantity
-    denominator: order_count
-- name: units_per_order_line
-  label: Units per Order Line
-  description: The average number of units ordered per sales order line.
-  type: ratio
-  type_params:
-    numerator: total_quantity
-    denominator: order_line_count
-- name: stock_per_product
-  label: Stock per Product
-  description: The average inventory units on hand per product.
-  type: ratio
-  type_params:
-    numerator: total_stock_on_hand
-    denominator: product_count
-saved_queries:
-- name: asked_account_count_677b5cfc
-  label: Account count (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - account_count
-    group_by: []
-  exports: []
-- name: asked_average_credit_limit_472734ac
-  label: Average credit limit (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - average_credit_limit
-    group_by: []
-  exports: []
-- name: asked_average_line_amount_89bd0fca
-  label: Average line amount (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - average_line_amount
-    group_by: []
-  exports: []
-- name: asked_average_population_1f82da4b
-  label: Average population (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - average_population
-    group_by: []
-  exports: []
-- name: asked_average_quantity_c6bfb04d
-  label: Average quantity (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - average_quantity
-    group_by: []
-  exports: []
-- name: asked_average_unit_price_d45ef43f
-  label: Average unit price (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - average_unit_price
-    group_by: []
-  exports: []
-- name: asked_city_count_573b9ed6
-  label: City count (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - city_count
-    group_by: []
-  exports: []
-- name: asked_max_credit_limit_4255fffc
-  label: Max credit limit (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - max_credit_limit
-    group_by: []
-  exports: []
-- name: asked_max_population_55be2d6f
-  label: Max population (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - max_population
-    group_by: []
-  exports: []
-- name: asked_min_credit_limit_a173ba19
-  label: Min credit limit (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - min_credit_limit
-    group_by: []
-  exports: []
-- name: asked_min_population_1b56f8c9
-  label: Min population (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - min_population
-    group_by: []
-  exports: []
-- name: asked_order_count_97bf5aa9
-  label: Order count (suggested)
-  description: Generated by the ontology, not yet certified. Asked 1 times by 1 members.
-  query_params:
-    metrics:
-    - order_count
-    group_by: []
-  exports: []
+    primary_key:
+    - state_province_id
+    calculations:
+    - name: state_province_count
+      label: State Province count
+      description: The number of distinct state_province_id values of sales_state_provinces.
+      expr: COUNT(DISTINCT state_province_id)

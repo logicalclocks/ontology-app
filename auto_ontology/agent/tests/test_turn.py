@@ -227,9 +227,15 @@ def test_the_reply_says_what_the_answer_asked_of_the_semantic_layer() -> None:
     turn = turns.Turn(CONVERSATION, APP)
     query = {
         "kind": "metric_query",
-        "request": {"metrics": ["order_count"], "group_by": ["order__status"]},
+        "request": {
+            "table": "sales_orders",
+            "metrics": ["order_count"],
+            "group_by": ["status"],
+        },
+        "statement": "SELECT status AS status, AGG(order_count) AS order_count",
         "sql": "SELECT status, count(*) FROM orders GROUP BY 1",
         "rows": 3,
+        "cut": True,
     }
 
     _all(turn, [_result(semantic_query=query, sql_response_from_db=["[]"])])
@@ -238,10 +244,13 @@ def test_the_reply_says_what_the_answer_asked_of_the_semantic_layer() -> None:
         "conversation_id": str(CONVERSATION),
         "message_id": MESSAGE,
         "kind": "metric_query",
+        "table": "sales_orders",
         "metrics": ["order_count"],
-        "group_by": ["order__status"],
+        "group_by": ["status"],
+        "statement": "SELECT status AS status, AGG(order_count) AS order_count",
         "sql": "SELECT status, count(*) FROM orders GROUP BY 1",
         "rows": 3,
+        "cut": True,
     }
 
 

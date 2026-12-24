@@ -7,7 +7,7 @@ import type { ChatMessage, GraphStep } from '@/types/chat';
 import type { DashboardTile } from '@/types/dashboard';
 import { Icon, IconName } from '@/common/icons';
 import { SkeletonBlock } from '@/common/Skeleton';
-import { tileAnswerId } from '@/lib/answerMessages';
+import { columnLabels, showsPart, tileAnswerId } from '@/lib/answerMessages';
 import { showsGraphItems } from '@/lib/graphItems';
 import { t } from '@/lib/i18n';
 import { AddToDashboard } from './AddToDashboard';
@@ -115,6 +115,8 @@ export const MessageList = ({
 								focusMessageId != null && msg.persistedId === focusMessageId
 							}
 							graphItems={showsGraphItems(messages, index)}
+							part={showsPart(messages, index)}
+							labels={columnLabels(messages, index)}
 							footer={
 								dashboard != null && answerId != null ? (
 									<AddToDashboard

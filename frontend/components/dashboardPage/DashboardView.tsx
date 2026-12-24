@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { dashboardApi } from '@/api/dashboard';
@@ -21,9 +21,16 @@ import { TileQueryModal } from './TileQueryModal';
 // As many columns as fit tiles at least 28rem wide; one column in a narrow window.
 const GRID_CLASS = 'grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,28rem),1fr))]';
 
+const withTile = (dashboard: Dashboard | null, tile: DashboardTile): Dashboard | null =>
+	dashboard && {
+		...dashboard,
+		tiles: dashboard.tiles.map((each) => (each.id === tile.id ? tile : each)),
+	};
+
 /**
  * The system's dashboard: the chat answers its members saved, each as a tile
- * with its chart or table, refreshed by running its semantic query again.
+ * with its chart or table, refreshed by running its semantic query again. A
+ * tile's rows are read as the member, so each member has their own result.
  */
 export const DashboardView = () => {
 	const navigate = useNavigate();
@@ -36,53 +43,58 @@ export const DashboardView = () => {
 	// Counts the reads asked for: Retry asks for another.
 	const [attempt, setAttempt] = useState(0);
 
+	/** Runs one tile's query; resolves to the tile as it is now, or why it could not be asked. */
+	const refresh = useCallback(
+		async (id: string): Promise<{ tile: DashboardTile } | { failure: string }> => {
+			setRefreshing((prev) => new Set(prev).add(id));
+			const res = await dashboardApi.refreshTile(id);
+			setRefreshing((prev) => {
+				const next = new Set(prev);
+				next.delete(id);
+				return next;
+			});
+			if (res.error) {
+				return { failure: res.message ?? t('dashboard.errors.refreshFailed') };
+			}
+			setDashboard((prev) => withTile(prev, res.data));
+			return { tile: res.data };
+		},
+		[],
+	);
+
 	useEffect(() => {
 		let active = true;
-		void dashboardApi.get().then((res) => {
+		void dashboardApi.get().then(async (res) => {
 			if (!active) return;
 			if (res.error) {
 				setError(res.message ?? t('dashboard.errors.loadFailed'));
 				return;
 			}
 			setDashboard(res.data);
+			// A tile the member never ran has no result of theirs: each is run
+			// now, one at a time. One that cannot be asked (no member token, the
+			// dashboard busy) leaves the rest to the member's own Refresh.
+			for (const tile of res.data.tiles) {
+				if (tile.result != null || tile.refresh_error != null) continue;
+				if (!active) return;
+				const outcome = await refresh(tile.id);
+				if ('failure' in outcome) return;
+			}
 		});
 		return () => {
 			active = false;
 		};
-	}, [attempt]);
+	}, [attempt, refresh]);
 
 	const retry = () => {
 		setError(null);
 		setAttempt((count) => count + 1);
 	};
 
-	const putTile = (tile: DashboardTile) =>
-		setDashboard(
-			(prev) =>
-				prev && {
-					...prev,
-					tiles: prev.tiles.map((each) => (each.id === tile.id ? tile : each)),
-				},
-		);
-
 	const dropTile = (id: string) =>
 		setDashboard(
 			(prev) => prev && { ...prev, tiles: prev.tiles.filter((each) => each.id !== id) },
 		);
-
-	/** Runs one tile's query; resolves to the tile as it is now, or why it could not be asked. */
-	const refresh = async (id: string): Promise<{ tile: DashboardTile } | { failure: string }> => {
-		setRefreshing((prev) => new Set(prev).add(id));
-		const res = await dashboardApi.refreshTile(id);
-		setRefreshing((prev) => {
-			const next = new Set(prev);
-			next.delete(id);
-			return next;
-		});
-		if (res.error) return { failure: res.message ?? t('dashboard.errors.refreshFailed') };
-		putTile(res.data);
-		return { tile: res.data };
-	};
 
 	const refreshOne = async (tile: DashboardTile) => {
 		const outcome = await refresh(tile.id);

@@ -1557,7 +1557,7 @@
       },
       "DashboardRefreshError": {
         "additionalProperties": true,
-        "description": "Why a tile's last refresh left its result as it was, and when.",
+        "description": "Why the calling member's last refresh of a tile left their result as\nit was, and when.",
         "properties": {
           "at": {
             "format": "date-time",
@@ -1578,7 +1578,7 @@
       },
       "DashboardTile": {
         "additionalProperties": true,
-        "description": "A chat answer saved on the system's dashboard.\n\n``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a\nrefresh runs again (``QueryRequest.record()``); ``charted`` says whether\nits rows are drawn as the answer's chart was. ``result`` is null when\nnone is kept, in a listing asked for without results, and in the answer\nto a rename. ``refresh_error`` is set while the result is not current:\nthe last refresh was refused by the served build, or failed.",
+        "description": "A chat answer saved on the system's dashboard.\n\n``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a\nrefresh runs again (``QueryRequest.record()``); ``charted`` says whether\nits rows are drawn as the answer's chart was. A tile is shared; its\n``result`` is the calling member's own, null until they refresh it, in a\nlisting asked for without results, and in the answer to a rename.\n``refresh_error`` is set while that result is not current: the member's\nlast refresh was refused by the served build, or failed.",
         "properties": {
           "charted": {
             "title": "Charted",
@@ -1655,7 +1655,7 @@
       },
       "DashboardTileResult": {
         "additionalProperties": true,
-        "description": "What a tile's query returned when it last ran: when, on which build\nof the semantic project, the rows (the first 1000 at most), their chart\nas a chat answer carries one (a chart or KPI spec of\n``frontend/components/ResultChart``; null for a table), and the semantic\nquery with the SQL the semantic layer planned and what it said of the\nrun.",
+        "description": "What a tile's query returned when the calling member last ran it, as\nthemselves: when, on which build of the semantic project, the rows (the\nfirst 1000 at most), their chart as a chat answer carries one (a chart\nor KPI spec of ``frontend/components/ResultChart``; null for a table),\nand the semantic query with its MetricFlow SQL, the SQL the semantic\nlayer compiled and what it said of the run. No member is shown\nanother's.",
         "properties": {
           "build": {
             "anyOf": [
@@ -5426,6 +5426,43 @@
         "title": "InterpretResponse",
         "type": "object"
       },
+      "KeepTurn": {
+        "description": "The session the chat page holds, when it holds one.",
+        "properties": {
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          }
+        },
+        "title": "KeepTurn",
+        "type": "object"
+      },
+      "KeptTurn": {
+        "description": "The session the token is kept under, and for how long, in seconds.",
+        "properties": {
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "seconds"
+        ],
+        "title": "KeptTurn",
+        "type": "object"
+      },
       "KindsBody": {
         "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor ``other`` alone, or null for what its ``documents`` entry says.",
         "properties": {
@@ -5718,7 +5755,7 @@
       },
       "MetricDraft": {
         "additionalProperties": true,
-        "description": "A metric drafted in chat for a question no metric answered (plan D43),\nas its asker sees it.\n\n``state`` is ``pending_confirmation`` until the asker confirms with\n``hash``, ``confirming`` while the definition is saved and compiled,\nthen ``completed`` (served, the question answered), ``pending_promotion``\n(valid in a ``PINNED`` project, for a Data owner to promote) or\n``failed`` with the semantic layer's ``message``. ``definition`` is the\nfile ``models/drafted/<name>.yml`` holds once confirmed, ``words`` the\nsame in a sentence.",
+        "description": "A metric drafted in chat for a question no metric answered (plan D43),\nas its asker sees it.\n\n``state`` is ``pending_confirmation`` until the asker confirms with\n``hash``, ``confirming`` while the definition is saved and compiled,\nthen ``completed`` (served, the question answered), ``pending_promotion``\n(valid in a ``PINNED`` project, for a Data owner to promote) or\n``failed`` with the semantic layer's ``message``. ``name`` is\n``<dataset>.<metric>``, ``definition`` the ``knowledge:`` YAML that adds\nthe metric to its dataset, which ``models/drafted/<name>.yml`` holds once\nconfirmed, ``words`` the same in a sentence.",
         "properties": {
           "build_id": {
             "anyOf": [
@@ -5785,7 +5822,7 @@
       },
       "MetricDraftAnswer": {
         "additionalProperties": true,
-        "description": "A question answered through the semantic layer, as chat answers it:\n``response`` in words, ``sql_code`` the SQL the gateway planned, the rows\nas one JSON text in ``sql_response_from_db``, and ``semantic_query``;\n``error`` instead when the question did not run.",
+        "description": "A question answered through the semantic layer, as chat answers it:\n``response`` in words, ``sql_code`` the SQL the semantic layer compiled, the rows\nas one JSON text in ``sql_response_from_db``, and ``semantic_query``;\n``error`` instead when the question did not run.",
         "properties": {
           "error": {
             "anyOf": [
@@ -6727,7 +6764,7 @@
       },
       "SavedQueryRows": {
         "additionalProperties": true,
-        "description": "The rows a suggestion's saved query returned, and where they came from.",
+        "description": "The rows a suggestion's query returned when the caller ran it, and\nwhere they came from. ``saved_query`` is the name the question has as a\nsaved query once certified.",
         "properties": {
           "columns": {
             "items": {
@@ -7551,7 +7588,7 @@
       },
       "SourceSemanticQuery": {
         "additionalProperties": true,
-        "description": "What an answer asked of the system's semantic project: a saved query,\nor the query chat wrote. ``build`` is the build that answered, null when\nit could not be read.\n\nFor chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric\nfits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no\ndimension or join for this; ``missing`` says what), ``information`` (an\nanswer from the ontology itself), ``document`` (an answer from the\nsystem's documents alone, HWORKS-3942), ``redraw`` (an earlier result\nshown again another way, from its rows), ``about_result`` (an answer\nabout an earlier result, from its rows), ``no_earlier_turn`` (nothing\nearlier to refer to), ``graph`` (an answer from one of the app's fixed\ngraph queries of the ontology; ``graph`` says which) or ``refused``;\n``request`` the query\n(metrics, group-bys, filters, time range); ``sql`` what the gateway\nplanned, the statement Trino ran; ``rows`` how many it returned, ``cut``\nwhether the answer keeps fewer, ``truncated`` whether the gateway's cap\ncut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``\nan export the rows were read from, and ``draft`` the drafted metric of a\n``draft``.",
+        "description": "What an answer asked of the system's semantic project: a saved query, or\nthe query chat wrote. ``build`` is the build that answered, null when it\ncould not be read.\n\nFor chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no\nmetric fits; a metric was drafted), ``no_metric_fits``, ``no_dimension``\n(no field or relationship for this; ``missing`` says what),\n``information`` (an answer from the ontology itself), ``document`` (an\nanswer from the system's documents alone, HWORKS-3942), ``redraw`` (an\nearlier result shown again another way, from its rows), ``about_result``\n(an answer about an earlier result, from its rows), ``no_earlier_turn``\n(nothing earlier to refer to), ``graph`` (an answer from one of the\napp's fixed graph queries of the ontology; ``graph`` says which) or\n``refused``; ``request`` the query (its table, metrics, group-bys,\nfilters, time range); ``labels`` what the semantic layer calls the\nanswer's columns, by column, of those it labels; ``statement`` the\nMetricFlow SQL sent for it; ``sql`` what the semantic layer compiled\nthat to, the statement Trino ran; ``rows`` how many it returned,\n``truncated`` whether the gateway's row cap cut them, ``cut`` whether\nthe answer holds only a part of what the query has, for that cap or the\napp's own, ``cache`` ``hit``, ``miss`` or ``bypass``, and ``draft`` the\ndrafted metric of a ``draft``.",
         "properties": {
           "build": {
             "anyOf": [
@@ -7658,6 +7695,20 @@
             ],
             "title": "Kind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
           "missing": {
             "anyOf": [
               {
@@ -7730,17 +7781,6 @@
             ],
             "title": "Saved Query"
           },
-          "served_from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Served From"
-          },
           "sql": {
             "anyOf": [
               {
@@ -7762,6 +7802,17 @@
               }
             ],
             "title": "Stale"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
           },
           "truncated": {
             "anyOf": [
@@ -8925,7 +8976,7 @@
       },
       "TermDimension": {
         "additionalProperties": true,
-        "description": "A column of a Term's tables and the served build's group-by over it,\nsuch as ``order__status``.",
+        "description": "A column of a Term's tables and the served build's field over it,\n``<dataset>.<column>``, such as ``sales_orders.status``.",
         "properties": {
           "column_id": {
             "title": "Column Id",
@@ -9248,7 +9299,7 @@
       },
       "TermMetric": {
         "additionalProperties": true,
-        "description": "A metric of the served build that reads a Term's tables (plan D41).\n``type`` is simple, ratio, derived, cumulative or conversion; ``origin``\ngenerated, drafted or authored.",
+        "description": "A metric of the served build that reads a Term's tables (plan D41),\nnamed ``<table>.<field>``. ``type`` is ``aggregate``, or ``derived`` for\none whose expression reads other metrics; ``origin`` generated, drafted\nor authored.",
         "properties": {
           "description": {
             "anyOf": [
@@ -10002,6 +10053,48 @@
         ]
       }
     },
+    "/api/agent-chat/turn": {
+      "post": {
+        "description": "Keep the calling member's token for the semantic layer, which\nHopsworks sends with this request, for the questions the system's chat\nagent asks this app for the member, and return the session it is kept\nunder: ``session`` when that is a live session of the caller's, else a\nnew one. The agent's chat page asks this while it is open, and sends\nthe session with each question it asks the agent; a question the agent\nasks for the member runs with the token kept under the session it\ncarries, and is refused with 401 without a live one of that member's.\nThe token is kept in the app's memory for ``seconds``, in place of the\none kept under the session before, and never written. 401 when the\nrequest carries no token.",
+        "operationId": "keep_turn_api_agent_chat_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepTurn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptTurn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Turn",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/analytics": {
       "get": {
         "description": "Questions asked in the last 30 days, newest first, with who asked them.",
@@ -10112,7 +10205,7 @@
     },
     "/api/chat/completions": {
       "post": {
-        "description": "Answer one chat message through the system's semantic project and\nstream OpenAI-style SSE frames back.\n\nA question is answered by one query of the semantic project that\n``ontology.yaml`` names, run as the app's Hopsworks login: a metric query,\nor a listing of rows or values; or in words, when no dimension or join\nanswers it or it asks about the ontology itself. The app writes no SQL of\nits own. Emits a ``sql`` event once the gateway planned the query, with\nthe planned SQL and the ``semantic_query``, just before it runs. Emits the\nfinal answer as a ``result`` event, whose ``answer`` carries\n``semantic_query`` (the request, the project and build, and what the\ngateway said of the run: rows, cut, cache, export) and ``sql_code``, the\nSQL the gateway planned. Then, if the answer has rows, it generates and\npersists the chart/table bubble and streams it as a ``charts`` event\nbefore the stream closes with ``[DONE]``.\n\nWhen no metric fits, the answer may carry a drafted metric (``draft``,\nwith ``state`` ``pending_confirmation``), which its asker confirms through\n``POST /api/metric-drafts/{id}/confirm``.\n\nBefore the question is planned, the names in it are looked up among the\nentities of the Terms with certified entity columns, and each entity found\nis given as a value of its column's group-by, with its spellings.\n\nThe ``result`` event, or the ``error`` event of a run that failed, carries\n``sources``: where the answer came from and when, an ``AnswerSources``\n(the question, the ontology generation, the semantic query, the entities\nthe question's names were resolved to, the models, the start and end\ntime, and the passages of the system's documents it cites, each with\nthe link that opens its file in the Hopsworks file browser). It is\nstored with the turn, with ``semantic_query`` and ``sql_code``, so the\nconversation's history returns them too. A ``result`` kept in a\nconversation also carries ``message_id``, the id its message is kept\nunder, which ``POST /api/dashboard/tiles`` takes to save the answer as a\ntile of the dashboard.\n\nIn a conversation the question is planned with its earlier turns: each\nquestion, answer and query, and the rows the turn showed in its chart or\ntable. A request about what was shown runs no query: ``redraw`` shows an\nearlier result again another way, streamed as the ``charts`` event with\nno model call; ``about_result`` answers a question about it from its\nrows and the served definitions; ``no_earlier_turn`` says that the\nconversation has no earlier turn to refer to. Each, and a query built\nfrom an earlier one, names that turn in ``semantic_query.refers_to``.\n\nA question about the ontology's structure, a count, a complete list, a\nprocess's steps, what an item is related to, a path between two items\nor the items missing a definition or a source, is answered by one of\nthe app's fixed read-only graph queries (``semantic_query.kind``\n``graph``), which the model names with its parameters and never writes\nas Cypher. It reads the generation the chat reads, within 10 s, and\nshows at most 200 rows, as a table with no model call; a rejected\nstatement, or one only documents the path guard refuses state, is never\nshown. ``semantic_query.graph`` keeps the query, its parameters, what\neach name was taken for, the rows' count and whether they were cut.\n\nA system whose ``ontology.yaml`` names documents also answers from them:\na question the documents alone answer gets an answer with numbered\ncitations (``semantic_query.kind`` ``document``), and a query's answer\nmay say what the documents state beside its result.\n\nRequires a compiled semantic layer and vectors built for it; without\neither the request is rejected with 409 rather than run against a bare\nschema. ``conversation_id`` persists the\nturn and claims that conversation's single run slot \u2014 a second concurrent\nrequest for the same conversation gets 409 too. Omitting ``conversation_id``\nruns the question statelessly: no history, no persisted turn, and no chart\nstep (``_build_charts_event`` needs a conversation to save into).",
+        "description": "Answer one chat message through the system's semantic project and\nstream OpenAI-style SSE frames back.\n\nA question is answered by one MetricFlow SQL query of one table of the\nsemantic project that ``ontology.yaml`` names, run as the member who\nasks with the member token Hopsworks sends with the request\n(``X-Hopsworks-User-Token``), or for a question the system's chat agent\nasks, the one the app keeps under the member's chat page session (``POST\n/api/agent-chat/turn``); without one the request is refused with 401. A\nquery is a metric query or a listing of rows or values; a question is\nanswered in words when no field or relationship answers it or it asks\nabout the ontology itself. Emits a ``sql`` event once the semantic layer\ncompiled the query, with the compiled SQL and the ``semantic_query``,\njust before it runs. Emits the final answer as a ``result`` event, whose\n``answer`` carries ``semantic_query`` (the request, its MetricFlow SQL\n``statement``, the project and build, and what the gateway said of the\nrun: rows, cut, cache) and ``sql_code``, the SQL the semantic layer\ncompiled. Then, if the answer has rows, it generates and\npersists the chart/table bubble and streams it as a ``charts`` event\nbefore the stream closes with ``[DONE]``.\n\nWhen no metric fits, the answer may carry a drafted metric (``draft``,\nwith ``state`` ``pending_confirmation``), which its asker confirms through\n``POST /api/metric-drafts/{id}/confirm``.\n\nBefore the question is planned, the names in it are looked up among the\nentities of the Terms with certified entity columns, and each entity found\nis given as a value of its column's field, with its spellings.\n\nThe ``result`` event, or the ``error`` event of a run that failed, carries\n``sources``: where the answer came from and when, an ``AnswerSources``\n(the question, the ontology generation, the semantic query, the entities\nthe question's names were resolved to, the models, the start and end\ntime, and the passages of the system's documents it cites, each with\nthe link that opens its file in the Hopsworks file browser). It is\nstored with the turn, with ``semantic_query`` and ``sql_code``, so the\nconversation's history returns them too. A ``result`` kept in a\nconversation also carries ``message_id``, the id its message is kept\nunder, which ``POST /api/dashboard/tiles`` takes to save the answer as a\ntile of the dashboard.\n\nIn a conversation the question is planned with its earlier turns: each\nquestion, answer and query, and the rows the turn showed in its chart or\ntable. A request about what was shown runs no query: ``redraw`` shows an\nearlier result again another way, streamed as the ``charts`` event with\nno model call; ``about_result`` answers a question about it from its\nrows and the served definitions; ``no_earlier_turn`` says that the\nconversation has no earlier turn to refer to. Each, and a query built\nfrom an earlier one, names that turn in ``semantic_query.refers_to``.\n\nA question about the ontology's structure, a count, a complete list, a\nprocess's steps, what an item is related to, a path between two items\nor the items missing a definition or a source, is answered by one of\nthe app's fixed read-only graph queries (``semantic_query.kind``\n``graph``), which the model names with its parameters and never writes\nas Cypher. It reads the generation the chat reads, within 10 s, and\nshows at most 200 rows, as a table with no model call; a rejected\nstatement, or one only documents the path guard refuses state, is never\nshown. ``semantic_query.graph`` keeps the query, its parameters, what\neach name was taken for, the rows' count and whether they were cut.\n\nA system whose ``ontology.yaml`` names documents also answers from them:\na question the documents alone answer gets an answer with numbered\ncitations (``semantic_query.kind`` ``document``), and a query's answer\nmay say what the documents state beside its result.\n\nRequires a compiled semantic layer and vectors built for it; without\neither the request is rejected with 409 rather than run against a bare\nschema. ``conversation_id`` persists the\nturn and claims that conversation's single run slot \u2014 a second concurrent\nrequest for the same conversation gets 409 too. Omitting ``conversation_id``\nruns the question statelessly: no history, no persisted turn, and no chart\nstep (``_build_charts_event`` needs a conversation to save into).",
         "operationId": "chat_completions_api_chat_completions_post",
         "requestBody": {
           "content": {
@@ -11458,7 +11551,7 @@
     },
     "/api/custom-analyses/{analysis_id}/run": {
       "post": {
-        "description": "Run a suggested or certified question's saved query in the semantic\nlayer and return its rows, :data:`MAX_ROWS` at most, with ``sources``:\nthe question, the semantic project, saved query and serving build, the\nontology generation, and when it ran. The app runs no SQL of its own and\nasks no model for these rows, so the record lists neither.\n\n404 when the analysis is not a suggestion or the system has no semantic\nproject yet, 409 when it was rejected, 502 when the semantic layer\nrefuses or fails the query.",
+        "description": "Run a suggested or certified question's query in the semantic layer\nas the caller, with the member token Hopsworks sends with the request,\nand return its rows, 1000 at most, with ``sources``: the\nquestion, the semantic project, the question's saved query name and the\nserving build, the ontology generation, and when it ran. The query is\nchecked against the catalog the caller is served and written as\nMetricFlow SQL; the app asks no model for these rows, so the record\nlists none. No row is kept.\n\n401 without a member token, 404 when the analysis is not a suggestion,\n409 when it was rejected, 502 when the system has no served semantic\nproject or the semantic layer refuses or fails the query.",
         "operationId": "run_suggestion_api_custom_analyses__analysis_id__run_post",
         "parameters": [
           {
@@ -11481,6 +11574,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "The request carries no member token"
           },
           "422": {
             "content": {
@@ -11697,7 +11793,7 @@
     },
     "/api/dashboard": {
       "get": {
-        "description": "The system's dashboard: its tiles, oldest first, and its limits.\n\nA tile is a chat answer that ran a query of the semantic layer: ``title``\n(the question), ``kind`` and ``request`` (the query), ``charted``\n(whether its rows are drawn as the answer's chart was), who added it and\nwhen, and ``source``, the conversation and message it came from:\n``available`` is true, and the ids are given, only for the member who\ncan still open that conversation, since a conversation is its owner's.\n``result`` is what the query returned when it last ran: ``refreshed_at``,\nthe ``build`` of the semantic project it ran on, ``columns``, ``rows``\n(the first 1000 at most), ``chart`` (a chart spec as chat's answers carry\none, or null for a table) and ``semantic_query`` (the request, the SQL\nthe semantic layer planned, and what it said of the run). ``result`` is\nnull when none is kept. ``refresh_error`` is set when the last refresh\nwas refused or failed: the result is then not current.\n\nWith ``results=false`` every ``result`` is null and no result file is\nread: what the chat asks to know which answers are tiles.",
+        "description": "The system's dashboard: its tiles, oldest first, and its limits.\n\nA tile is a chat answer that ran a query of the semantic layer: ``title``\n(the question), ``kind`` and ``request`` (the query), ``charted``\n(whether its rows are drawn as the answer's chart was), who added it and\nwhen, and ``source``, the conversation and message it came from:\n``available`` is true, and the ids are given, only for the member who\ncan still open that conversation, since a conversation is its owner's.\n``result`` is the caller's own: what the query returned when the caller\nlast ran it, as themselves: ``refreshed_at``, the ``build`` of the\nsemantic project it ran on, ``columns``, ``rows`` (the first 1000 at\nmost), ``chart`` (a chart spec as chat's answers carry one, or null for\na table) and ``semantic_query`` (the request, its MetricFlow SQL, the SQL\nthe semantic layer compiled, and what it said of the run). ``result`` is\nnull until the caller refreshes the tile. ``refresh_error`` is set when\nthe caller's last refresh was refused or failed: their result is then\nnot current. No member is shown another's rows.\n\nWith ``results=false`` every ``result`` and ``refresh_error`` is null and\nno result file is read: what the chat asks to know which answers are\ntiles.",
         "operationId": "get_dashboard_api_dashboard_get",
         "parameters": [
           {
@@ -11741,7 +11837,7 @@
     },
     "/api/dashboard/tiles": {
       "post": {
-        "description": "Save an answer of one of the caller's conversations as a tile.\n\nThe answer has to have run a query of the semantic layer, a metric query\nor a listing: an answer from the documents alone, a refusal and a\ndrafted metric awaiting confirmation are refused with 422. The tile takes\nthe question as its title, the query's request, and the chart the answer\nwas given, if any. The query runs once now, checked as a refresh checks\nit, and what it returns is the tile's first result; no model is asked.",
+        "description": "Save an answer of one of the caller's conversations as a tile.\n\nThe answer has to have run a query of the semantic layer, a metric query\nor a listing: an answer from the documents alone, a refusal and a\ndrafted metric awaiting confirmation are refused with 422. The tile takes\nthe question as its title, the query's request, and the chart the answer\nwas given, if any. The query runs once now as the caller, checked as a\nrefresh checks it, and what it returns is the caller's first result of\nthe tile; no model is asked. 401 when the request carries no member\ntoken.",
         "operationId": "add_tile_api_dashboard_tiles_post",
         "requestBody": {
           "content": {
@@ -11763,6 +11859,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "The request carries no member token"
           },
           "404": {
             "description": "No such tile, conversation or answer"
@@ -11795,7 +11894,7 @@
     },
     "/api/dashboard/tiles/{tile_id}": {
       "delete": {
-        "description": "Remove a tile and its result from the dashboard. The conversation it\ncame from is kept. Any member who may chat removes any tile.",
+        "description": "Remove a tile and every member's result of it from the dashboard. The\nconversation it came from is kept. Any member who may chat removes any\ntile.",
         "operationId": "remove_tile_api_dashboard_tiles__tile_id__delete",
         "parameters": [
           {
@@ -11890,7 +11989,7 @@
     },
     "/api/dashboard/tiles/{tile_id}/refresh": {
       "post": {
-        "description": "Run a tile's query again and return the tile.\n\nThe request the tile keeps is checked against the build the semantic\nproject serves now (its metrics and group-bys), planned and run by the\nsemantic layer as the app's Hopsworks login. No model is asked: the chart is drawn again from the new rows, by\nthe columns the answer's chart was drawn from.\n\nWhen the query ran, ``result`` is the new one and ``refresh_error`` is\nnull. When the served build no longer accepts the query, or the semantic\nlayer failed it, the answer is still 200: the tile keeps the result it\nhad and ``refresh_error`` says why. At most two of the dashboard's\nqueries run at once; a refresh that waited 20 s for its turn answers\n429.",
+        "description": "Run a tile's query again as the caller and return the tile with the\ncaller's result.\n\nThe request the tile keeps is checked against the catalog the semantic\nproject serves the caller now (its tables, metrics and group-bys),\nwritten as MetricFlow SQL, compiled and run by the semantic layer as the\ncaller, with the member token Hopsworks sends; 401 without one. No\nmodel is asked: the chart is drawn again from the new rows, by the\ncolumns the answer's chart was drawn from.\n\nWhen the query ran, ``result`` is the new one and ``refresh_error`` is\nnull. When the served build no longer accepts the query, or the semantic\nlayer failed it, the answer is still 200: the caller keeps the result\nthey had and ``refresh_error`` says why. At most two of the dashboard's\nqueries run at once; a refresh that waited 20 s for its turn answers\n429.",
         "operationId": "refresh_tile_api_dashboard_tiles__tile_id__refresh_post",
         "parameters": [
           {
@@ -11914,6 +12013,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "The request carries no member token"
           },
           "404": {
             "description": "No such tile, conversation or answer"
@@ -13516,7 +13618,7 @@
     },
     "/api/metric-drafts/{draft_id}/confirm": {
       "post": {
-        "description": "Add a drafted metric to the system's semantic project, and answer the\nquestion it was drafted for.\n\nThe definition is saved as ``models/drafted/<name>.yml`` only if no such\nfile exists, and compiled. An ``INVALID`` build deletes the file again\nwhen it still holds what was saved, and the draft is ``failed`` with the\nlayer's message. A valid build in ``FOLLOW`` is waited for until the\ngateway serves it, up to about a minute, then the question is run and\nthe draft is ``completed``, with its ``answer``; the answer is also added\nto the conversation the question was asked in. In ``PINNED`` the draft\nis ``pending_promotion``: a Data owner promotes the build in Hopsworks.\n\nOnly the asker confirms, naming the hash chat showed. Repeating the call,\nas after a lost connection, answers with where the first left the draft\nand runs nothing again. 404 for another member's or an unknown draft; 409\nfor another hash, or while another draft is being added (with\n``Retry-After``).",
+        "description": "Add a drafted metric to the system's semantic project, and answer the\nquestion it was drafted for.\n\nThe definition, a calculation of a dataset as ``knowledge:`` YAML, is\nsaved as ``models/drafted/<dataset>.<metric>.yml`` only if no such file\nexists, and compiled. An ``INVALID`` build deletes the file again when\nthis confirmation saved it and it still holds what was saved, and the\ndraft is ``failed`` with the layer's message. A valid build in\n``FOLLOW`` is waited for until the gateway serves it, up to about a\nminute, then the question is run as the caller, with the member token\nHopsworks sends, and the draft is ``completed``, with its ``answer``;\nthe answer is also added to the conversation the question was asked\nin. When the caller's catalog cannot be read then, as when the token\nexpired during the compile, the draft is ``pending_confirmation`` again\nwith why, and the next confirmation checks the served build anew. In\n``PINNED`` the draft is ``pending_promotion``: a Data owner promotes\nthe build in Hopsworks. 401 when the request carries no member token.\n\nOnly the asker confirms, naming the hash chat showed. Repeating the call\nonce the draft ended, as after a lost connection, answers with where the\nfirst left the draft and runs nothing again. 404 for another member's or\nan unknown draft; 409 for another hash, or while another draft is being\nadded (with ``Retry-After``).",
         "operationId": "confirm_metric_draft_api_metric_drafts__draft_id__confirm_post",
         "parameters": [
           {
@@ -13549,6 +13651,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "The request carries no member token"
           },
           "409": {
             "description": "The hash is not the draft's, or another draft is being added"
@@ -15817,7 +15922,7 @@
     },
     "/api/terms/{term_id}/metrics": {
       "get": {
-        "description": "Return the metrics and dimensions the semantic project serves over a\nTerm's tables.\n\n``metrics`` are the served build's metrics that read one of the tables\nrepresenting the Term or one of their columns; ``dimensions`` are those\ntables' columns with a group-by, such as ``order__status``. Both are\nempty for a Term the build does not reach, or an unknown one.",
+        "description": "Return the metrics and fields the semantic project serves over a\nTerm's tables.\n\n``metrics`` are the served build's metrics that read one of the tables\nrepresenting the Term or one of their columns; ``dimensions`` are those\ntables' columns with a field in the semantic layer, as\n``<dataset>.<column>``. Both are empty for a Term the build does not\nreach, or an unknown one.",
         "operationId": "list_term_metrics_api_terms__term_id__metrics_get",
         "parameters": [
           {

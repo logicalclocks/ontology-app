@@ -75,8 +75,9 @@ Action = Opened | Closed | Said
 class Reply:
     """The turn's whole reply: its text, the passages it cites, and under
     ``ontology`` in its metadata what the app kept of it: the conversation and
-    the answer's message, the kind of its semantic query, and the metrics,
-    group-bys, SQL, row count and drafted metric of that query. A reply that
+    the answer's message, the kind of its semantic query, and the table,
+    metrics, group-bys, MetricFlow SQL, compiled SQL, row count, whether the
+    answer holds only a part of the rows, and drafted metric of that query. A reply that
     failed or was stopped says so there, under ``failed`` or ``stopped``."""
 
     text: str
@@ -227,10 +228,13 @@ class Turn:
             request = request if isinstance(request, dict) else {}
             draft = answer.get("draft") or semantic.get("draft")
             self._asked = {
+                "table": request.get("table") or None,
                 "metrics": list(request.get("metrics") or ()) or None,
                 "group_by": list(request.get("group_by") or ()) or None,
+                "statement": semantic.get("statement") or None,
                 "sql": semantic.get("sql") or answer.get("sql_code") or None,
                 "rows": semantic.get("rows"),
+                "cut": semantic.get("cut"),
                 "draft": draft.get("name") if isinstance(draft, dict) else None,
             }
         asked = isinstance(semantic, dict) and (

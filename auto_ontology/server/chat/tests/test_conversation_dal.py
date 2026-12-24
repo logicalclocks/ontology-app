@@ -99,11 +99,15 @@ def _answer(content: str, request: dict, message_id: str) -> dict:
     }
 
 
-BY_STATUS = {"metrics": ["order_count"], "group_by": ["order__status"]}
+BY_STATUS = {
+    "table": "sales_orders",
+    "metrics": ["order_count"],
+    "group_by": ["status"],
+}
 
 
 def test_a_turn_keeps_its_message_id_and_the_table_it_showed() -> None:
-    rows = '[{"order__status": "Delivered", "order_count": 930}, {"order__status": "Shipped", "order_count": 300}]'
+    rows = '[{"status": "Delivered", "order_count": 930}, {"status": "Shipped", "order_count": 300}]'
     history = _rows_to_history(
         [
             _row("user", "How many orders by status?"),
@@ -117,20 +121,20 @@ def test_a_turn_keeps_its_message_id_and_the_table_it_showed() -> None:
     assert turn.semantic_query == {"kind": "metric_query", "request": BY_STATUS}
     assert turn.shown is not None
     assert turn.shown.shown == "table"
-    assert turn.shown.columns == ("order__status", "order_count")
-    assert turn.shown.rows[0] == {"order__status": "Delivered", "order_count": 930}
+    assert turn.shown.columns == ("status", "order_count")
+    assert turn.shown.rows[0] == {"status": "Delivered", "order_count": 930}
 
 
 def test_a_turn_keeps_the_rows_its_chart_drew() -> None:
     spec = {
         "type": "bar",
         "title": "Orders by status",
-        "x": {"key": "order__status", "label": "order__status"},
+        "x": {"key": "status", "label": "status"},
         "y": {"label": "order_count", "format": "compact"},
         "series": [{"key": "order_count", "label": "order_count", "color": "green"}],
         "data": [
-            {"order__status": "Delivered", "order_count": 930},
-            {"order__status": "Shipped", "order_count": 300},
+            {"status": "Delivered", "order_count": 930},
+            {"status": "Shipped", "order_count": 300},
         ],
     }
     history = _rows_to_history(
@@ -147,7 +151,7 @@ def test_a_turn_keeps_the_rows_its_chart_drew() -> None:
     assert first.shown is not None
     assert (first.shown.shown, first.shown.title) == ("bar", "Orders by status")
     assert first.shown.rows == (
-        {"order__status": "Delivered", "order_count": 930},
-        {"order__status": "Shipped", "order_count": 300},
+        {"status": "Delivered", "order_count": 930},
+        {"status": "Shipped", "order_count": 300},
     )
     assert (second.message_id, second.shown) == ("m-2", None)

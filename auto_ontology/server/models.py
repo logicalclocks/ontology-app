@@ -629,9 +629,10 @@ class TermCountEntry(ApiModel):
 
 
 class TermMetric(ApiModel):
-    """A metric of the served build that reads a Term's tables (plan D41).
-    ``type`` is simple, ratio, derived, cumulative or conversion; ``origin``
-    generated, drafted or authored."""
+    """A metric of the served build that reads a Term's tables (plan D41),
+    named ``<table>.<field>``. ``type`` is ``aggregate``, or ``derived`` for
+    one whose expression reads other metrics; ``origin`` generated, drafted
+    or authored."""
 
     id: str
     name: str
@@ -642,8 +643,8 @@ class TermMetric(ApiModel):
 
 
 class TermDimension(ApiModel):
-    """A column of a Term's tables and the served build's group-by over it,
-    such as ``order__status``."""
+    """A column of a Term's tables and the served build's field over it,
+    ``<dataset>.<column>``, such as ``sales_orders.status``."""
 
     column_id: str
     column_name: str
@@ -713,9 +714,10 @@ class CustomAnalysis(ApiModel):
     origin: str | None = None
     #: ``suggested``, ``certified`` or ``rejected``.
     state: str | None = None
-    #: A suggestion's query: ``database``, ``name`` (its saved query),
-    #: ``question``, ``metrics``, ``group_by``, ``where``, ``order_by``,
-    #: ``limit``, ``why``, ``source`` and ``model``.
+    #: A suggestion's query: ``database``, ``name`` (its saved query once
+    #: certified), ``question``, ``table``, ``metrics`` (of that table),
+    #: ``group_by``, ``where``, ``order_by``, ``limit``, ``sql`` (the
+    #: MetricFlow SQL statement), ``why``, ``source`` and ``model``.
     structured_query: dict[str, Any] | None = None
 
 
@@ -735,39 +737,41 @@ class SuggestionDecision(ApiModel):
 
 
 class SourceSemanticQuery(ApiModel):
-    """What an answer asked of the system's semantic project: a saved query,
-    or the query chat wrote. ``build`` is the build that answered, null when
-    it could not be read.
+    """What an answer asked of the system's semantic project: a saved query, or
+    the query chat wrote. ``build`` is the build that answered, null when it
+    could not be read.
 
-    For chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric
-    fits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no
-    dimension or join for this; ``missing`` says what), ``information`` (an
-    answer from the ontology itself), ``document`` (an answer from the
-    system's documents alone, HWORKS-3942), ``redraw`` (an earlier result
-    shown again another way, from its rows), ``about_result`` (an answer
-    about an earlier result, from its rows), ``no_earlier_turn`` (nothing
-    earlier to refer to), ``graph`` (an answer from one of the app's fixed
-    graph queries of the ontology; ``graph`` says which) or ``refused``;
-    ``request`` the query
-    (metrics, group-bys, filters, time range); ``sql`` what the gateway
-    planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
-    whether the answer keeps fewer, ``truncated`` whether the gateway's cap
-    cut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``
-    an export the rows were read from, and ``draft`` the drafted metric of a
-    ``draft``.
-    """
+    For chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no
+    metric fits; a metric was drafted), ``no_metric_fits``, ``no_dimension``
+    (no field or relationship for this; ``missing`` says what),
+    ``information`` (an answer from the ontology itself), ``document`` (an
+    answer from the system's documents alone, HWORKS-3942), ``redraw`` (an
+    earlier result shown again another way, from its rows), ``about_result``
+    (an answer about an earlier result, from its rows), ``no_earlier_turn``
+    (nothing earlier to refer to), ``graph`` (an answer from one of the
+    app's fixed graph queries of the ontology; ``graph`` says which) or
+    ``refused``; ``request`` the query (its table, metrics, group-bys,
+    filters, time range); ``labels`` what the semantic layer calls the
+    answer's columns, by column, of those it labels; ``statement`` the
+    MetricFlow SQL sent for it; ``sql`` what the semantic layer compiled
+    that to, the statement Trino ran; ``rows`` how many it returned,
+    ``truncated`` whether the gateway's row cap cut them, ``cut`` whether
+    the answer holds only a part of what the query has, for that cap or the
+    app's own, ``cache`` ``hit``, ``miss`` or ``bypass``, and ``draft`` the
+    drafted metric of a ``draft``."""
 
     project: str
     saved_query: str | None = None
     build: int | None = None
     kind: str | None = None
     request: dict[str, Any] | None = None
+    labels: dict[str, str] | None = None
+    statement: str | None = None
     sql: str | None = None
     rows: int | None = None
     cut: bool | None = None
     truncated: bool | None = None
     cache: str | None = None
-    served_from: str | None = None
     stale: bool | None = None
     missing: str | None = None
     explanation: str | None = None
@@ -1233,13 +1237,15 @@ class ResolvedEntity(ApiModel):
 
 
 class SavedQueryRows(ApiModel):
-    """The rows a suggestion's saved query returned, and where they came from."""
+    """The rows a suggestion's query returned when the caller ran it, and
+    where they came from. ``saved_query`` is the name the question has as a
+    saved query once certified."""
 
     semantic_project: str
     saved_query: str
     columns: list[str]
     rows: list[dict[str, Any]]
-    #: More rows came back than the response carries.
+    #: The query has more rows than the response carries.
     truncated: bool
     sources: AnswerSources
 
@@ -1252,9 +1258,10 @@ class MetricDraft(ApiModel):
     ``hash``, ``confirming`` while the definition is saved and compiled,
     then ``completed`` (served, the question answered), ``pending_promotion``
     (valid in a ``PINNED`` project, for a Data owner to promote) or
-    ``failed`` with the semantic layer's ``message``. ``definition`` is the
-    file ``models/drafted/<name>.yml`` holds once confirmed, ``words`` the
-    same in a sentence.
+    ``failed`` with the semantic layer's ``message``. ``name`` is
+    ``<dataset>.<metric>``, ``definition`` the ``knowledge:`` YAML that adds
+    the metric to its dataset, which ``models/drafted/<name>.yml`` holds once
+    confirmed, ``words`` the same in a sentence.
     """
 
     id: str
@@ -1270,7 +1277,7 @@ class MetricDraft(ApiModel):
 
 class MetricDraftAnswer(ApiModel):
     """A question answered through the semantic layer, as chat answers it:
-    ``response`` in words, ``sql_code`` the SQL the gateway planned, the rows
+    ``response`` in words, ``sql_code`` the SQL the semantic layer compiled, the rows
     as one JSON text in ``sql_response_from_db``, and ``semantic_query``;
     ``error`` instead when the question did not run."""
 
@@ -1307,19 +1314,21 @@ class DashboardTileSource(ApiModel):
 
 
 class DashboardRefreshError(ApiModel):
-    """Why a tile's last refresh left its result as it was, and when."""
+    """Why the calling member's last refresh of a tile left their result as
+    it was, and when."""
 
     message: str
     at: datetime
 
 
 class DashboardTileResult(ApiModel):
-    """What a tile's query returned when it last ran: when, on which build
-    of the semantic project, the rows (the first 1000 at most), their chart
-    as a chat answer carries one (a chart or KPI spec of
-    ``frontend/components/ResultChart``; null for a table), and the semantic
-    query with the SQL the semantic layer planned and what it said of the
-    run."""
+    """What a tile's query returned when the calling member last ran it, as
+    themselves: when, on which build of the semantic project, the rows (the
+    first 1000 at most), their chart as a chat answer carries one (a chart
+    or KPI spec of ``frontend/components/ResultChart``; null for a table),
+    and the semantic query with its MetricFlow SQL, the SQL the semantic
+    layer compiled and what it said of the run. No member is shown
+    another's."""
 
     refreshed_at: datetime
     build: int | None = None
@@ -1334,10 +1343,11 @@ class DashboardTile(ApiModel):
 
     ``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a
     refresh runs again (``QueryRequest.record()``); ``charted`` says whether
-    its rows are drawn as the answer's chart was. ``result`` is null when
-    none is kept, in a listing asked for without results, and in the answer
-    to a rename. ``refresh_error`` is set while the result is not current:
-    the last refresh was refused by the served build, or failed.
+    its rows are drawn as the answer's chart was. A tile is shared; its
+    ``result`` is the calling member's own, null until they refresh it, in a
+    listing asked for without results, and in the answer to a rename.
+    ``refresh_error`` is set while that result is not current: the member's
+    last refresh was refused by the served build, or failed.
     """
 
     id: str

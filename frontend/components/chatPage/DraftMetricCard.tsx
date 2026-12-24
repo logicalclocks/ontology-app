@@ -12,6 +12,7 @@ import { Size } from '@/enums/button';
 import { t, type TextKey } from '@/lib/i18n';
 import { parseSqlResponse } from '@/lib/parseSqlResponse';
 import type { MetricDraft, MetricDraftState, SemanticAnswer } from '@/types/semanticQuery';
+import { ColumnLabels } from '@/lib/columnLabels';
 import { DynamicTable } from './DynamicTable';
 import { FormattedContent } from './FormattedContent';
 import { SemanticQuerySection } from './SemanticQuerySection';
@@ -142,7 +143,11 @@ export const DraftMetricCard = ({ draft: offered, className }: DraftMetricCardPr
 			{answer?.response && (
 				<FormattedContent content={answer.response} className="leading-relaxed" />
 			)}
-			{table && <DynamicTable table={table} />}
+			{table && (
+				<ColumnLabels value={answer?.semantic_query?.labels ?? {}}>
+					<DynamicTable table={table} />
+				</ColumnLabels>
+			)}
 			{answer?.semantic_query && (
 				<SemanticQuerySection
 					query={answer.semantic_query}

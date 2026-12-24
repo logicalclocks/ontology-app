@@ -375,7 +375,9 @@ def test_migrate_is_idempotent(recorded_steps) -> None:
 
 def test_migrate_resumes_after_a_failure(recorded_steps) -> None:
     """The steps before the failure stay recorded; the next run starts at it."""
-    tail = migrations.steps()[-3:]
+    # A step that names its columns adds none the session's tables have, so
+    # it runs no DDL to refuse.
+    tail = [step for step in migrations.steps() if not step.columns][-3:]
     _forget(tail)
 
     with pytest.raises(RuntimeError, match=tail[1].id):
@@ -488,6 +490,12 @@ def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
     assert resumed["checks"] == [f"ck_{prefix}command_history_states"]
 
 
+def _from(step_id: str) -> list[str]:
+    """The ids of the step ``step_id`` and of every step after it."""
+    ids = [step.id for step in migrations.steps()]
+    return ids[ids.index(step_id) :]
+
+
 #: The columns of a pending deletion that the build before
 #: :data:`~auto_ontology.dal.schema.DOCUMENT_DELETE_PENDING_STEP` lacked.
 _PENDING_COLUMNS = {"delete_hold_by", "delete_hold_keeps", "delete_hold_file_id"}
@@ -530,7 +538,7 @@ def test_a_system_migrated_before_the_pending_deletion_columns_gets_them(
 
     after = _migrate_prefixed(prefix, ddl)
 
-    assert after["applied"] == [s.DOCUMENT_DELETE_PENDING_STEP]
+    assert after["applied"] == _from(s.DOCUMENT_DELETE_PENDING_STEP)
     assert after["requests_error"] is None
     fresh = _migrate_prefixed(fresh_prefix, ddl)
     assert after["requests_columns"] == fresh["requests_columns"]
@@ -574,7 +582,7 @@ def test_a_system_that_has_the_pending_deletion_columns_records_their_step(
 
     assert (after["error"], after["applied"]) == (
         None,
-        [s.DOCUMENT_DELETE_PENDING_STEP],
+        _from(s.DOCUMENT_DELETE_PENDING_STEP),
     )
     assert after["requests_error"] is None
     assert _migrate_prefixed(prefix, ddl)["applied"] == []
@@ -591,7 +599,7 @@ def test_a_system_with_one_pending_deletion_column_gets_the_other_two(
 
     assert (after["error"], after["applied"]) == (
         None,
-        [s.DOCUMENT_DELETE_PENDING_STEP],
+        _from(s.DOCUMENT_DELETE_PENDING_STEP),
     )
     assert after["requests_error"] is None
     fresh = _migrate_prefixed(fresh_prefix, "direct")
@@ -607,6 +615,25 @@ def test_a_pending_deletion_column_of_another_type_stops_the_migration(
 
     assert "document_requests.delete_hold_by is bigint" in after["error"]
     assert s.DOCUMENT_DELETE_PENDING_STEP not in after["recorded"]
+
+
+def test_a_system_whose_draft_column_landed_unrecorded_records_its_step(
+    prefix: str,
+) -> None:
+    """The run that added ``saved_at`` stopped before it recorded the step:
+    the next one adds nothing and records it."""
+    stopped = _migrate_prefixed(prefix, "direct", refused=s.METRIC_DRAFT_SAVED_STEP)
+    assert stopped["error"] == f"refused {s.METRIC_DRAFT_SAVED_STEP}"
+    store().query_write(
+        f"ALTER TABLE `{prefix}metric_drafts` ADD COLUMN `saved_at` DATETIME(6) NULL"
+    )
+
+    after = _migrate_prefixed(prefix, "direct")
+
+    assert (after["error"], after["applied"]) == (
+        None,
+        _from(s.METRIC_DRAFT_SAVED_STEP),
+    )
 
 
 def test_an_integer_s_display_width_is_not_another_type() -> None:

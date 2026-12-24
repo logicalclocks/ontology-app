@@ -9,6 +9,7 @@ import { formatDate } from '@/common/date';
 import { GRAPH_LINK_COLUMNS, graphItemHref } from '@/lib/graphItems';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { IconName } from '@/common/icons';
+import { ColumnLabels, labelOf, useColumnLabels } from '@/lib/columnLabels';
 import { t } from '@/lib/i18n';
 import { SqlBlock } from '@/common/SqlBlock';
 import { AnswerCard } from './AnswerCard';
@@ -26,6 +27,7 @@ type QueryResultsSectionProps = {
 	parsedTable: ParsedTable | null;
 	singleCell: SingleCellResult | null;
 	graphItems: boolean;
+	part: boolean;
 };
 
 const QueryResultsSection = ({
@@ -33,16 +35,18 @@ const QueryResultsSection = ({
 	parsedTable,
 	singleCell,
 	graphItems,
+	part,
 }: QueryResultsSectionProps) => {
 	const rows = parsedTable?.rows.length;
+	const labels = useColumnLabels();
 	return (
 		<AnswerCard
 			label={t('chat.results.label')}
 			icon={IconName.Table}
 			meta={
-				rows != null && !singleCell ? (
+				rows != null && (part || !singleCell) ? (
 					<span className="shrink-0 text-muted-foreground">
-						{t('chat.results.rows', { count: rows })}
+						{t(part ? 'chat.results.rowsPart' : 'chat.results.rows', { count: rows })}
 					</span>
 				) : undefined
 			}
@@ -53,7 +57,9 @@ const QueryResultsSection = ({
 			)}
 			{sqlResponse && singleCell && (
 				<p className="flex flex-wrap items-baseline gap-x-2">
-					<span className="text-muted-foreground">{singleCell.column}</span>
+					<span className="text-muted-foreground">
+						{labelOf(labels, singleCell.column)}
+					</span>
 					<span className="text-base font-semibold text-foreground tabular-nums">
 						{singleCell.value}
 					</span>
@@ -81,6 +87,10 @@ type MessageBubbleProps = {
 	highlighted?: boolean;
 	/** Its rows are a graph query's, each naming an item that links to its page. */
 	graphItems?: boolean;
+	/** Its rows are only a part of what the query has. */
+	part?: boolean;
+	/** What the semantic layer calls the columns of its rows, by column. */
+	labels?: Readonly<Record<string, string>>;
 	/** An answer's parts without its text, which is shown elsewhere. */
 	hideText?: boolean;
 	hideTime?: boolean;
@@ -88,6 +98,8 @@ type MessageBubbleProps = {
 
 /** The id of the element of the message the server keeps under `persistedId`. */
 export const messageElementId = (persistedId: string): string => `message-${persistedId}`;
+
+const NO_LABELS: Readonly<Record<string, string>> = {};
 
 const HIGHLIGHT_CLASS = 'rounded-md outline-2 outline-offset-8 outline-primary/50';
 
@@ -100,6 +112,8 @@ export const MessageBubble = ({
 	footer,
 	highlighted = false,
 	graphItems = false,
+	part = false,
+	labels = NO_LABELS,
 	hideText = false,
 	hideTime = false,
 }: MessageBubbleProps) => {
@@ -120,7 +134,7 @@ export const MessageBubble = ({
 	// Message 2 — charts only, OR table only
 	const showCharts = !isUser && hasEmbeddedChart(message.content);
 	// An answer through the semantic layer shows its query with the SQL the
-	// gateway planned in place of a bare SQL block.
+	// semantic layer compiled in place of a bare SQL block.
 	const semanticQuery = isUser || showCharts ? undefined : message.semanticQuery;
 	const draft = isUser ? undefined : (message.draft ?? message.semanticQuery?.draft ?? undefined);
 	const showSql = !isUser && Boolean(message.sql) && !showCharts && !semanticQuery;
@@ -151,33 +165,39 @@ export const MessageBubble = ({
 	}
 
 	return (
-		<div
-			id={elementId}
-			className={`flex min-w-0 flex-col gap-2 ${highlighted ? HIGHLIGHT_CLASS : ''}`}
-		>
-			{showText && (
-				<FormattedContent
-					content={message.content}
-					className="text-sm leading-relaxed text-foreground"
-				/>
-			)}
-			{draft && <DraftMetricCard draft={draft} />}
-			{showQueryResults && (
-				<QueryResultsSection
-					sqlResponse={message.sqlResponse}
-					parsedTable={parsedTable}
-					singleCell={singleCellResult}
-					graphItems={graphItems}
-				/>
-			)}
-			{sources?.passages && sources.passages.length > 0 && (
-				<AnswerCitations passages={sources.passages} />
-			)}
-			{semanticQuery && <SemanticQuerySection query={semanticQuery} sql={message.sql} />}
-			{showSql && <SqlBlock sql={message.sql!} />}
-			{sources && <AnswerSourcesSection sources={sources} />}
-			{footer}
-			{!hideTime && time}
-		</div>
+		<ColumnLabels value={labels}>
+			<div
+				id={elementId}
+				className={`flex min-w-0 flex-col gap-2 ${highlighted ? HIGHLIGHT_CLASS : ''}`}
+			>
+				{showText && (
+					<FormattedContent
+						content={message.content}
+						className="text-sm leading-relaxed text-foreground"
+					/>
+				)}
+				{showCharts && part && (
+					<p className="text-xs text-muted-foreground">{t('chat.results.chartPart')}</p>
+				)}
+				{draft && <DraftMetricCard draft={draft} />}
+				{showQueryResults && (
+					<QueryResultsSection
+						sqlResponse={message.sqlResponse}
+						parsedTable={parsedTable}
+						singleCell={singleCellResult}
+						graphItems={graphItems}
+						part={part}
+					/>
+				)}
+				{sources?.passages && sources.passages.length > 0 && (
+					<AnswerCitations passages={sources.passages} />
+				)}
+				{semanticQuery && <SemanticQuerySection query={semanticQuery} sql={message.sql} />}
+				{showSql && <SqlBlock sql={message.sql!} />}
+				{sources && <AnswerSourcesSection sources={sources} />}
+				{footer}
+				{!hideTime && time}
+			</div>
+		</ColumnLabels>
 	);
 };

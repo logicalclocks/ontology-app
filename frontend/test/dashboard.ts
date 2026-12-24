@@ -4,9 +4,10 @@
 import type { Dashboard, DashboardTile } from '@/types/dashboard';
 import type { SemanticRequest } from '@/types/semanticQuery';
 
-// A dashboard of the wwi order desk, as `GET api/dashboard` answers it.
+// A dashboard of the wwi order desk, as `GET api/dashboard` answers one member.
 
 const request = (fields: Partial<SemanticRequest>): SemanticRequest => ({
+	table: null,
 	metrics: [],
 	group_by: [],
 	where: [],
@@ -20,15 +21,16 @@ const request = (fields: Partial<SemanticRequest>): SemanticRequest => ({
 });
 
 const BY_STATUS = [
-	{ order__status: 'Delivered', order_count: 31 },
-	{ order__status: 'Shipped', order_count: 7 },
-	{ order__status: 'Cancelled', order_count: 4 },
+	{ status: 'Delivered', order_count: 31 },
+	{ status: 'Shipped', order_count: 7 },
+	{ status: 'Cancelled', order_count: 4 },
 ];
 
 const byStatusRequest = request({
+	table: 'sales_orders',
 	metrics: ['order_count'],
-	group_by: ['order__status'],
-	time_range: { start: '2025-03-01', end: '2025-03-31' },
+	group_by: ['status'],
+	time_range: { field: 'order_date', start: '2025-03-01', end: '2025-03-31' },
 });
 
 /** A tile drawn as a bar chart, added by `scientist`, who can open its conversation. */
@@ -48,12 +50,12 @@ export const ORDERS_BY_STATUS: DashboardTile = {
 	result: {
 		refreshed_at: '2026-12-02T08:30:00Z',
 		build: 5140,
-		columns: ['order__status', 'order_count'],
+		columns: ['status', 'order_count'],
 		rows: BY_STATUS,
 		chart: {
 			type: 'bar',
 			title: 'Orders by status',
-			x: { key: 'order__status', label: 'order__status' },
+			x: { key: 'status', label: 'status' },
 			y: { label: 'order_count', format: 'compact' },
 			series: [{ key: 'order_count', label: 'order_count', color: 'green' }],
 			data: BY_STATUS,
@@ -63,7 +65,11 @@ export const ORDERS_BY_STATUS: DashboardTile = {
 			project: 'sales_ontology',
 			build: 5140,
 			request: byStatusRequest,
-			sql: 'SELECT "status" AS "order__status", COUNT(DISTINCT "order_id") AS "order_count" FROM "sales_orders" GROUP BY 1',
+			statement:
+				'SELECT "status" AS "status", AGG("order_count") AS "order_count" FROM "sales_orders" ' +
+				'WHERE "order_date" >= DATE \'2025-03-01\' ' +
+				'AND "order_date" <= DATE \'2025-03-31\' GROUP BY 1',
+			sql: 'SELECT "status" AS "status", COUNT(DISTINCT "order_id") AS "order_count" FROM "sales_orders_1" GROUP BY 1',
 			rows: 3,
 			cut: false,
 			cache: 'miss',
@@ -73,16 +79,20 @@ export const ORDERS_BY_STATUS: DashboardTile = {
 };
 
 const LOW_STOCK = [
-	{ product__product_name: 'USB rocket launcher (Gray)', product__stock_on_hand: 12 },
-	{ product__product_name: 'Ride on toy sedan car (Red)', product__stock_on_hand: 3 },
+	{ name: 'USB rocket launcher (Gray)', stock_on_hand: 12 },
+	{ name: 'Ride on toy sedan car (Red)', stock_on_hand: 3 },
 ];
 
 const lowStockRequest = request({
-	group_by: ['product__product_name', 'product__stock_on_hand'],
-	filters: [{ group_by: 'product__stock_on_hand', op: '<', value: 20 }],
+	table: 'sales_products',
+	group_by: ['name', 'stock_on_hand'],
+	filters: [{ group_by: 'stock_on_hand', op: '<', value: 20 }],
 });
 
-/** A table tile another member added, whose last refresh the served build refused. */
+/**
+ * A table tile another member added, with the result of the member's own
+ * earlier refresh; their last refresh the served build refused.
+ */
 export const LOW_STOCK_TILE: DashboardTile = {
 	id: '9e2b6c1d-2a44-4f0b-8a7e-5d1f3c9e4f22',
 	title: 'Which products have fewer than 20 in stock?',
@@ -95,7 +105,7 @@ export const LOW_STOCK_TILE: DashboardTile = {
 	result: {
 		refreshed_at: '2026-11-30T14:00:05Z',
 		build: 5139,
-		columns: ['product__product_name', 'product__stock_on_hand'],
+		columns: ['name', 'stock_on_hand'],
 		rows: LOW_STOCK,
 		chart: null,
 		semantic_query: {
@@ -103,14 +113,17 @@ export const LOW_STOCK_TILE: DashboardTile = {
 			project: 'sales_ontology',
 			build: 5139,
 			request: lowStockRequest,
-			sql: 'SELECT "product_name", "stock_on_hand" FROM "sales_products" WHERE "stock_on_hand" < 20',
+			statement:
+				'SELECT "name" AS "name", "stock_on_hand" AS "stock_on_hand" FROM "sales_products" ' +
+				'WHERE "stock_on_hand" < 20 GROUP BY 1, 2',
+			sql: 'SELECT "name", "stock_on_hand" FROM "sales_products_1" WHERE "stock_on_hand" < 20 GROUP BY 1, 2',
 			rows: 2,
 			cut: false,
 		},
 	},
 	refresh_error: {
 		message:
-			'The semantic layer no longer accepts this query: product__stock_on_hand is not a group-by a query without metrics can list',
+			'The semantic layer no longer accepts this query: stock_on_hand is not a group-by of sales_products',
 		at: '2026-12-02T08:30:02Z',
 	},
 };

@@ -6,9 +6,10 @@
 many, run one.
 
 A suggestion is a custom analysis whose ``structured_query`` is a question of a
-database's semantic project, published there as a saved query by the compile
-job. Certifying or rejecting one changes it in the store at once and starts
-the compile job with ``--publish-only``, which publishes that database's saved
+database's semantic project, one MetricFlow SQL query of one table; a
+certified one is published there as a saved query by the compile job.
+Certifying or rejecting one changes it in the store at once and starts the
+compile job with ``--publish-only``, which publishes that database's saved
 queries again: the job holds the pipeline lease, so a semantic project is
 never written by two writers at once, and a run already queued or running
 makes the start a no-op. A decision waits for publication until a run of the
@@ -16,12 +17,14 @@ graph that holds it publishes
 (:func:`~auto_ontology.dal.custom_analyses.decisions_unpublished`), so a
 start that failed, or never came, is made by the next decision, a batch that
 changes nothing included. Running one asks the semantic layer for the rows of
-its saved query, as the app's Hopsworks login. Every route that calls
-Hopsworks is a plain ``def`` so FastAPI runs it on a worker thread.
+its query as the caller, with the member token Hopsworks sends with the
+request. Every route that calls Hopsworks is a plain ``def`` so FastAPI runs
+it on a worker thread.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Literal
 
@@ -40,7 +43,7 @@ from auto_ontology.dal.custom_analyses import (
 )
 from auto_ontology.dal.types import utcnow
 from auto_ontology.server import graph_binding
-from auto_ontology.server.authz import current_caller
+from auto_ontology.server.authz import current_caller, member_token
 from auto_ontology.vectors import bound as bound_vectors
 from auto_ontology.vectors import render
 from auto_ontology.server.chat.sources import build_sources
@@ -55,9 +58,6 @@ from auto_ontology.server.responses import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-#: Rows of a saved query a response carries, at most.
-MAX_ROWS = 1000
 
 STARTED = "started"
 JOB_ACTIVE = "job_active"
@@ -246,21 +246,27 @@ def decide_suggestions(request: Request, body: SuggestionsBulk) -> dict:
 @router.post(
     "/custom-analyses/{analysis_id}/run",
     response_model=SavedQueryRowsResponse,
+    responses={401: {"description": "The request carries no member token"}},
 )
-def run_suggestion(analysis_id: str) -> dict:
-    """Run a suggested or certified question's saved query in the semantic
-    layer and return its rows, :data:`MAX_ROWS` at most, with ``sources``:
-    the question, the semantic project, saved query and serving build, the
-    ontology generation, and when it ran. The app runs no SQL of its own and
-    asks no model for these rows, so the record lists neither.
+def run_suggestion(analysis_id: str, request: Request) -> dict:
+    """Run a suggested or certified question's query in the semantic layer
+    as the caller, with the member token Hopsworks sends with the request,
+    and return its rows, 1000 at most, with ``sources``: the
+    question, the semantic project, the question's saved query name and the
+    serving build, the ontology generation, and when it ran. The query is
+    checked against the catalog the caller is served and written as
+    MetricFlow SQL; the app asks no model for these rows, so the record
+    lists none. No row is kept.
 
-    404 when the analysis is not a suggestion or the system has no semantic
-    project yet, 409 when it was rejected, 502 when the semantic layer
-    refuses or fails the query.
+    401 without a member token, 404 when the analysis is not a suggestion,
+    409 when it was rejected, 502 when the system has no served semantic
+    project or the semantic layer refuses or fails the query.
     """
-    from auto_ontology.hopsworks.client import login
-    from auto_ontology.hopsworks.config import load
+    from auto_ontology.retrieval.semantic_chat import starting
+    from auto_ontology.retrieval.semantic_chat.chat import QueryFailed, QueryRefused
+    from auto_ontology.server.dashboard.service import chat
 
+    token = member_token(request)
     row = get_suggestion(analysis_id)
     if row is None:
         raise HTTPException(
@@ -269,51 +275,48 @@ def run_suggestion(analysis_id: str) -> dict:
     if row["state"] == s.ANALYSIS_STATE_REJECTED:
         raise HTTPException(status_code=409, detail="This question was rejected")
     query = row["structured_query"]
-    name = load().semantic_project.name
     started_at = utcnow()
     try:
-        project = login().get_semantic_layer_api().get_project(name)
-        if project is None:
-            raise HTTPException(
-                status_code=404, detail=f"No semantic project {name} yet"
-            )
-        rows = project.query(saved_query=query["name"], dataframe_type="python")
-    except HTTPException:
-        raise
-    except Exception as error:
-        logger.warning("Saved query %s of %s failed: %s", query["name"], name, error)
+        answer = chat().rerun(
+            starting.request_of(query),
+            starting.kind_of(query),
+            token=token,
+        )
+    except (QueryRefused, QueryFailed) as error:
+        # The type alone: Trino's text may quote a value of the rows.
+        logger.warning(
+            "Suggestion %s did not run: %s", query["name"], type(error).__name__
+        )
         raise HTTPException(
             status_code=502, detail=f"The semantic layer did not answer: {error}"
         ) from error
     finished_at = utcnow()
-    columns = list(rows[0]) if rows else []
+    record = answer["semantic_query"]
+    rows = json.loads(answer["sql_response_from_db"][0])
     # The generation this request's binding pinned.
     head = context.bound_head()
-    record = build_sources(
+    sources = build_sources(
         question=query.get("question") or row["name"],
         started_at=started_at,
         finished_at=finished_at,
         semantic_query=SourceSemanticQuery(
-            project=name, saved_query=query["name"], build=_serving_build(project)
+            project=record["project"],
+            saved_query=query["name"],
+            build=record["build"],
+            request=record["request"],
+            labels=record["labels"],
+            statement=record["statement"],
+            sql=record["sql"],
         ),
         ontology_generation=head.id if head is not None else None,
     )
     return {
         "data": {
-            "semantic_project": name,
+            "semantic_project": record["project"],
             "saved_query": query["name"],
-            "columns": columns,
-            "rows": jsonable_encoder(rows[:MAX_ROWS]),
-            "truncated": len(rows) > MAX_ROWS,
-            "sources": record.model_dump(mode="json"),
+            "columns": list(answer["sql_columns"]),
+            "rows": jsonable_encoder(rows),
+            "truncated": bool(record["cut"]),
+            "sources": sources.model_dump(mode="json"),
         }
     }
-
-
-def _serving_build(project: Any) -> int | None:
-    """The build ``project`` answers from, or ``None`` when that cannot be read."""
-    try:
-        return project.serving().build_id
-    except Exception:  # noqa: BLE001 — the rows are the answer, the build a detail
-        logger.warning("Could not read the serving build of %s", project, exc_info=True)
-        return None

@@ -22,17 +22,21 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.agent import link
 from auto_ontology.hopsworks import identity
 from auto_ontology.retrieval.semantic_chat.follow_up import _format_history
 from auto_ontology.server import authz
 from auto_ontology.server.chat import router as chat
 from auto_ontology.server.chat import worker
+from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns
 from auto_ontology.server.chat.conversation_dal import _history
 from auto_ontology.server.conversations import router as conversations
 from auto_ontology.server.models import AnswerSources
 
 KEY = "app-secret"
 SCIENTIST = "scientist"
+TOKEN = "token-of-scientist"
 PLANNED = (
     'SELECT COUNT(DISTINCT "order_id") AS "order_count" FROM "ontmount"."sales_orders"'
 )
@@ -42,6 +46,7 @@ QUERY = {
     "build": 5140,
     "saved_query": None,
     "request": {
+        "table": "sales_orders",
         "metrics": ["order_count"],
         "group_by": [],
         "where": [],
@@ -52,6 +57,7 @@ QUERY = {
         "time_range": {"start": "2025-03-01", "end": "2025-03-31"},
         "apply_group_by": True,
     },
+    "statement": "SELECT AGG(order_count) AS order_count FROM sales_orders",
     "sql": PLANNED,
 }
 ANSWERED = {
@@ -60,7 +66,6 @@ ANSWERED = {
     "cut": False,
     "truncated": False,
     "cache": "bypass",
-    "served_from": None,
     "stale": False,
 }
 
@@ -166,7 +171,7 @@ def _ask(
     response = client.post(
         "/api/chat/completions",
         json={"question": question, "conversation_id": conversation_id},
-        headers=_signed(SCIENTIST),
+        headers={**_signed(SCIENTIST), authz.TOKEN_HEADER: TOKEN},
     )
     assert response.status_code == 200
     return _events(response.text)
@@ -190,6 +195,7 @@ def test_the_events_and_the_stored_turn_carry_the_semantic_query(
         5140,
     )
     assert record.semantic_query.request == ANSWERED["request"]
+    assert record.semantic_query.statement == QUERY["statement"]
     assert (record.semantic_query.sql, record.semantic_query.cache) == (
         PLANNED,
         "bypass",
@@ -202,6 +208,9 @@ def test_the_events_and_the_stored_turn_carry_the_semantic_query(
     assert answer["sources"]["semantic_query"]["build"] == 5140
     [asked] = Worker.submitted
     assert (asked["user_id"], asked["conversation_id"]) == (SCIENTIST, conversation_id)
+    assert asked["member_token"] == TOKEN
+    # The token is the question's alone: nothing kept or streamed has it.
+    assert TOKEN not in json.dumps([found, messages])
 
 
 def test_a_turn_that_failed_after_its_plan_keeps_the_sql_and_the_query(
@@ -232,6 +241,7 @@ def test_the_next_question_is_rewritten_with_the_semantic_query(
     assert turn.semantic_query == {
         "kind": "metric_query",
         "request": ANSWERED["request"],
+        "cut": False,
     }
     _ask(client, conversation_id, "And in April?")
     history = Worker.submitted[-1]["conversation_history"]
@@ -239,3 +249,59 @@ def test_the_next_question_is_rewritten_with_the_semantic_query(
     text = _format_history(history)
     assert '"metrics": ["order_count"]' in text
     assert "Final SQL" not in text
+
+
+# -- whose token a question runs with ----------------------------------------------
+
+
+def _post(client: TestClient, headers: dict[str, str], conversation_id: str) -> Any:
+    return client.post(
+        "/api/chat/completions",
+        json={"question": "How many orders?", "conversation_id": conversation_id},
+        headers=headers,
+    )
+
+
+def test_a_question_without_a_member_token_is_refused_before_it_is_kept(
+    client: TestClient,
+) -> None:
+    conversation_id = str(uuid.uuid4())
+
+    refused = _post(client, _signed(SCIENTIST), conversation_id)
+
+    assert refused.status_code == 401
+    assert "no member token" in refused.json()["detail"]
+    assert Worker.submitted == []
+    assert _history(conversation_id) == []
+
+
+def test_the_agents_question_runs_with_the_token_kept_under_its_members_session(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_chat, "_key", "agent-secret")
+
+    def agent(session: str | None) -> dict[str, str]:
+        signed = link.sign(SCIENTIST, "agent-secret")
+        return signed | ({link.SESSION_HEADER: session} if session else {})
+
+    conversation_id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    turns.forget()
+
+    refused = _post(client, agent(None), conversation_id)
+    assert refused.status_code == 401
+    assert "keeps no member token of yours" in refused.json()["detail"]
+
+    try:
+        theirs = turns.keep("someone_else", "t-other")
+        assert _post(client, agent(theirs), conversation_id).status_code == 401
+        mine = turns.keep(SCIENTIST, "t-scientist")
+        assert _post(client, agent(mine), conversation_id).status_code == 200
+        assert _post(client, agent(mine), other).status_code == 200
+    finally:
+        turns.forget()
+
+    assert [asked["member_token"] for asked in Worker.submitted] == [
+        "t-scientist",
+        "t-scientist",
+    ]
+    assert {asked["user_id"] for asked in Worker.submitted} == {SCIENTIST}

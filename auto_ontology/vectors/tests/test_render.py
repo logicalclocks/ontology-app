@@ -136,7 +136,8 @@ def test_analyses(shop: dict[str, str]) -> None:
     assert _rendered(shop, render.CUSTOM_ANALYSIS) == {
         "orders by month": (
             "custom_analysis: orders by month, description: Monthly orders., "
-            "semantic_query: metrics order_count by month",
+            "semantic_query: SELECT month AS month, AGG(order_count) AS order_count "
+            "FROM orders",
             analysis | {"label": "CustomAnalysis", "name": "orders by month"},
         ),
     }

@@ -5,8 +5,13 @@
 
 :func:`build_app` makes the ``AgentApp`` of the Hopsworks agent SDK. One
 handler serves AG-UI (``/v1/run``), ``/v1/chat`` and A2A: it asks the app's
-chat for whoever is chatting (:mod:`.engine`) and streams what comes back
-(:mod:`.turn`). The SDK keeps the conversation's memory as the deployment's
+chat for whoever is chatting (:mod:`.engine`), with the session the
+member's chat page puts in the run's state under :data:`SESSION_STATE`,
+and streams what comes back (:mod:`.turn`). The app answers a question only
+with a live session of the member it is asked for, which only that member's
+chat page holds; a question that carries none, as one from the Hopsworks
+agent panel, another agent over A2A or an evaluation does, is refused here
+with where to ask it. The SDK keeps the conversation's memory as the deployment's
 policy says, traces every turn and records the feedback given on it; each
 step of the app's chat is a span of the turn's trace, and so a tool call in
 the chat page.
@@ -23,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -36,11 +42,37 @@ logger = logging.getLogger("ontology_agent")
 HOME_ENV = "HOPSFS_USER_HOME_DIR"
 #: The name of the deployment the agent runs as, which Hopsworks gives its pod.
 DEPLOYMENT_ENV = "DEPLOYMENT_NAME"
-_NO_MEMBER = (
-    "I answer for a member of this project, and this conversation names none. "
-    "Open the chat from the ontology app in Hopsworks."
-)
+
+
+def only_on_the_chat_page(address: str | None) -> str:
+    """Why a question that carries no member's session is not answered, and
+    where to ask it: the app's Chat page at ``address``, where the app has
+    said it. Begins as the app's own refusal does (``NO_AGENT_TOKEN`` of
+    ``server/authz.py``), which the agent's chat page renews its session
+    on."""
+    page = f" ({address}#/chat)" if address else ""
+    return (
+        "The ontology app keeps no member token of yours for this question, so it "
+        f"cannot run as you. Ask it on the ontology app's Chat page{page}, which has "
+        "the app keep one while it is open: questions from the Hopsworks agent "
+        "panel, from another agent or from an evaluation carry none."
+    )
+
+
 _SPAN_KIND = "openinference.span.kind"
+#: The key of a run's ``state`` that holds the session the app keeps the
+#: member's token under (``POST /api/agent-chat/turn`` of the app). The SDK
+#: records a run's ``context`` on the turn's trace and not its ``state``, so
+#: the session travels in the state.
+SESSION_STATE = "ontology_session"
+_SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def session_of(request: Any) -> str | None:
+    """The session ``request``'s state carries, or ``None``."""
+    state = getattr(request, "state", None)
+    found = state.get(SESSION_STATE) if isinstance(state, dict) else None
+    return found if isinstance(found, str) and _SESSION.fullmatch(found) else None
 
 
 def system_directory(system: str) -> Path:
@@ -77,14 +109,31 @@ class Steps(Protocol):
 
 
 async def run_turn(
-    chat: Engine, question: str, *, member: str, thread: str, steps: Steps
+    chat: Engine,
+    question: str,
+    *,
+    member: str,
+    thread: str,
+    session: str | None,
+    steps: Steps,
 ) -> AsyncIterator[str | turns.Reply]:
-    """One question of ``member`` in the agent's conversation ``thread``:
-    the reply's text as the app sends it, then the whole :class:`~.turn.Reply`.
+    """One question of ``member`` in the agent's conversation ``thread``,
+    asked with ``session``: the reply's text as the app sends it, then the
+    whole :class:`~.turn.Reply`.
 
     A turn that ends before the app is done, because the asker stopped it,
     stops the app's work on the question too, which then keeps nothing of it.
+    A question without ``session`` is refused without asking the app
+    (:func:`only_on_the_chat_page`).
     """
+    if session is None:
+        yield turns.Reply(
+            text=only_on_the_chat_page(chat.public_address()),
+            citations=[],
+            metadata={"ontology": {"failed": True}},
+            failed=True,
+        )
+        return
     conversation = conversation_of(thread)
     turn = turns.Turn(conversation, chat.public_address())
     done = False
@@ -103,7 +152,7 @@ async def run_turn(
     try:
         try:
             async for event in chat.ask(
-                question, member=member, conversation=conversation
+                question, member=member, conversation=conversation, session=session
             ):
                 for text in await act(turn.take(event)):
                     yield text
@@ -124,7 +173,9 @@ async def run_turn(
     finally:
         if not done:
             # Shielded: the turn's own task is the one being cancelled.
-            await asyncio.shield(chat.stop(member=member, conversation=conversation))
+            await asyncio.shield(
+                chat.stop(member=member, conversation=conversation, session=session)
+            )
 
 
 class _Shown:
@@ -208,7 +259,7 @@ def build_app(system: str, *, engine: Engine | None = None) -> Any:
     @agent_app.stream
     async def stream(request: Any, ctx: Any) -> AsyncIterator[Any]:
         if not ctx.has_subject:
-            yield AgentResponse.text(_NO_MEMBER)
+            yield AgentResponse.text(only_on_the_chat_page(chat.public_address()))
             return
         question = (request.text or "").strip()
         shown = _Shown(provider, ctx, question)
@@ -218,6 +269,7 @@ def build_app(system: str, *, engine: Engine | None = None) -> Any:
                 question,
                 member=ctx.subject,
                 thread=ctx.conversation_id,
+                session=session_of(request),
                 steps=shown,
             ):
                 if isinstance(part, turns.Reply):

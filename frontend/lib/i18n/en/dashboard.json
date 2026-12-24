@@ -22,7 +22,7 @@
 		"one": "{count} of {tiles} was refreshed",
 		"other": "{count} of {tiles} were refreshed"
 	},
-	"dashboard.page.description": "Answers from the chat, kept as tiles for every member who may chat and refreshed from the semantic layer.",
+	"dashboard.page.description": "Answers from the chat, kept as tiles for every member who may chat. A tile's rows are read from the semantic layer as you, each time you refresh it.",
 	"dashboard.page.loading": "Loading the dashboard",
 	"dashboard.page.refreshAll": "Refresh all",
 	"dashboard.page.tileCount": "{count} of {limit} tiles",
@@ -37,9 +37,9 @@
 	"dashboard.tile.build": "build {build}",
 	"dashboard.tile.chart": "Chart",
 	"dashboard.tile.emptyAfterError": "This tile shows nothing until a refresh of its query succeeds.",
-	"dashboard.tile.emptyNoResult": "No result is kept for this tile. Refresh it to run its query.",
+	"dashboard.tile.emptyNoResult": "This tile has no result of yours yet. Refresh it to run its query as you.",
 	"dashboard.tile.noResult": "No result.",
-	"dashboard.tile.noResultKept": "No result kept",
+	"dashboard.tile.noResultKept": "No result of yours yet",
 	"dashboard.tile.noRows": "The query returned no rows.",
 	"dashboard.tile.notCurrent": "Not current.",
 	"dashboard.tile.openQuery": "Open query",
@@ -50,7 +50,10 @@
 		"one": "{count} row",
 		"other": "{count} rows"
 	},
-	"dashboard.tile.rowsCut": "first {shown} of {total} rows",
+	"dashboard.tile.rowsPart": {
+		"one": "first {count} row, the query has more",
+		"other": "first {count} rows, the query has more"
+	},
 	"dashboard.tile.showAs": "Show {title} as",
 	"dashboard.tile.table": "Table",
 	"dashboard.tile.titleLabel": "Tile title",

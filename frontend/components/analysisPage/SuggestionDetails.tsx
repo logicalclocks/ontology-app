@@ -4,6 +4,7 @@
 
 import { CertificationBadge } from '@/common/CertificationBadge';
 import { Icon, IconName } from '@/common/icons';
+import { SqlBlock } from '@/common/SqlBlock';
 import { AnalysisState, SuggestionPublication } from '@/enums/analysis';
 import { CertificationStatus } from '@/enums/certification';
 import { t, tx } from '@/lib/i18n';
@@ -64,6 +65,7 @@ export const SuggestionQuery = ({
 			})}
 		</div>
 		<dl className="flex flex-col gap-1">
+			{query.table != null && <Row label={t('analysis.query.table')} value={query.table} />}
 			<Row label={t('analysis.query.metrics')} value={query.metrics.join(', ')} />
 			{query.group_by.length > 0 && (
 				<Row label={t('analysis.query.groupedBy')} value={query.group_by.join(', ')} />
@@ -81,6 +83,9 @@ export const SuggestionQuery = ({
 				<Row label={t('analysis.query.limit')} value={String(query.limit)} />
 			)}
 		</dl>
+		{query.sql && (
+			<SqlBlock sql={query.sql} label={t('analysis.query.sql')} className="mt-1.5" />
+		)}
 		<p className="mt-1.5 text-muted-foreground">
 			{query.source === 'query_history'
 				? t('analysis.query.fromHistory')

@@ -34,8 +34,9 @@ const QUERY = {
 	project: 'bank',
 	build: 4,
 	request: {
+		table: 'sales_orders',
 		metrics: ['order_count'],
-		group_by: ['order__status'],
+		group_by: ['status'],
 		where: [],
 		filters: [],
 		having: [],
@@ -44,11 +45,13 @@ const QUERY = {
 		time_range: null,
 		apply_group_by: true,
 	},
+	statement:
+		'SELECT "status" AS "status", AGG("order_count") AS "order_count" FROM "sales_orders" GROUP BY 1',
 	sql: 'SELECT status, count(*) FROM orders GROUP BY 1',
 	rows: 2,
 } as unknown as SemanticQuery;
 
-const conversation = (): ConversationDetail => ({
+const conversation = (query: SemanticQuery = QUERY): ConversationDetail => ({
 	id: 'c-1',
 	title: 'Orders',
 	created_at: AT,
@@ -56,13 +59,13 @@ const conversation = (): ConversationDetail => ({
 	messages: [
 		message('q-1', 'user', 'How many orders by status?'),
 		message('a-1', 'assistant', 'Most orders were delivered.', {
-			semantic_query: QUERY,
+			semantic_query: query,
 			sql_code: QUERY.sql,
 		}),
 		message('r-1', 'assistant', '', {
 			sql_response: JSON.stringify([
-				{ order__status: 'Delivered', order_count: 31 },
-				{ order__status: 'Cancelled', order_count: 4 },
+				{ status: 'Delivered', order_count: 31 },
+				{ status: 'Cancelled', order_count: 4 },
 			]),
 		}),
 		message('q-2', 'user', 'And by month?'),
@@ -97,6 +100,27 @@ describe('a kept answer under its reply in the agent chat', () => {
 		expect(screen.queryByText('How many orders by status?')).toBeNull();
 		expect(screen.queryByText('A later answer.')).toBeNull();
 		expect(screen.getByRole('button', { name: /Add to dashboard/ })).toBeTruthy();
+	});
+
+	it('heads each column as the semantic layer labels it', async () => {
+		vi.spyOn(conversationsApi, 'get').mockResolvedValue(
+			conversation({ ...QUERY, labels: { order_count: 'Sales Order count' } }),
+		);
+		renderWithMe(page(), EDITOR, '/answer/c-1/a-1');
+
+		await screen.findByText('Delivered');
+		const headings = screen.getAllByRole('columnheader').map((h) => h.textContent);
+		expect(headings).toEqual(['status', 'Sales Order count']);
+	});
+
+	it('says the rows are a part when the row cap cut the result', async () => {
+		vi.spyOn(conversationsApi, 'get').mockResolvedValue(
+			conversation({ ...QUERY, cut: true, truncated: true }),
+		);
+		renderWithMe(page(), EDITOR, '/answer/c-1/a-1');
+
+		expect(await screen.findByText('the first 2 rows, the query has more')).toBeTruthy();
+		expect(screen.getByText('2, the query has more')).toBeTruthy();
 	});
 
 	it('says so when the answer is no longer kept', async () => {

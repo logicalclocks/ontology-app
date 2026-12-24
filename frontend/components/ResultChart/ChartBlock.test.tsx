@@ -4,18 +4,19 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { ColumnLabels } from '@/lib/columnLabels';
 import { ChartBlock } from './ChartBlock';
 
 const ORDERS_BY_STATUS = JSON.stringify({
 	type: 'bar',
 	title: 'Orders by status',
-	x: { key: 'order__status' },
+	x: { key: 'order_status' },
 	y: { label: 'Orders', format: 'number' },
 	series: [{ key: 'order_count', color: 'green' }],
 	data: [
-		{ order__status: 'Delivered', order_count: 31 },
-		{ order__status: 'Shipped', order_count: 7 },
-		{ order__status: 'Cancelled', order_count: 4 },
+		{ order_status: 'Delivered', order_count: 31 },
+		{ order_status: 'Shipped', order_count: 7 },
+		{ order_status: 'Cancelled', order_count: 4 },
 	],
 });
 
@@ -39,5 +40,18 @@ describe('ChartBlock', () => {
 		expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
 		expect(screen.queryByRole('table')).toBeNull();
 		expect(screen.getByRole('button', { name: 'CSV' })).toBeTruthy();
+	});
+
+	it('names each column as the semantic layer labels it', () => {
+		render(
+			<ColumnLabels value={{ order_status: 'Order status', order_count: 'Orders placed' }}>
+				<ChartBlock raw={ORDERS_BY_STATUS} />
+			</ColumnLabels>,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Show data' }));
+
+		const headings = screen.getAllByRole('columnheader').map((h) => h.textContent);
+		expect(headings).toEqual(['Order status', 'Orders placed']);
 	});
 });

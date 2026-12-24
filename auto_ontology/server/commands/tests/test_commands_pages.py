@@ -36,10 +36,11 @@ LATE = {
     "name": "late_orders_by_month",
     "question": "How many orders were late each month?",
     "database": "wwi",
+    "table": "orders",
     "metrics": ["late_orders"],
-    "group_by": ["metric_time__month"],
-    "where": ["{{ Dimension('order__status') }} = 'late'"],
-    "order_by": ["metric_time__month"],
+    "group_by": ["ordered_on:month"],
+    "where": ["status = 'late'"],
+    "order_by": ["ordered_on:month"],
     "limit": 12,
 }
 
@@ -512,11 +513,11 @@ def test_explain_says_what_a_suggested_question_asks_and_reads(
         "Late orders by month is a question the ontology suggested, waiting for "
         "a decision. Orders shipped after their promised date. It asks: How many "
         "orders were late each month? Its query reads the metrics late_orders of "
-        "the database wwi, by metric_time__month, where "
-        "{{ Dimension('order__status') }} = 'late', ordered by "
-        "metric_time__month, at most 12 rows. It is the saved query "
-        "late_orders_by_month of the semantic project; certified, it is an "
-        "example the chat retrieves, and rejected, it is never suggested again."
+        "the table orders of the database wwi, by ordered_on:month, where "
+        "status = 'late', ordered by ordered_on:month, at most 12 rows. "
+        "Certified, it becomes the saved query late_orders_by_month of the "
+        "semantic project and an example the chat retrieves; rejected, it is "
+        "never suggested again."
     )
     assert explained("Picks per picker") == (
         "Picks per picker is a question the ontology suggested, rejected. Its "

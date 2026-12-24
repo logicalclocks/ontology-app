@@ -97,6 +97,7 @@ const orderText = (name: string): string =>
 const requestRows = (request: SemanticRequest): [string, string][] => {
 	const rows: [string, string][] = [];
 	const listing = request.metrics.length === 0;
+	if (request.table != null) rows.push([t('chat.query.table'), request.table]);
 	if (!listing) rows.push([t('chat.query.metrics'), request.metrics.join(', ')]);
 	if (request.group_by.length > 0) {
 		const how = request.apply_group_by
@@ -123,10 +124,11 @@ const requestRows = (request: SemanticRequest): [string, string][] => {
 		]);
 	}
 	if (request.time_range) {
-		const { start, end } = request.time_range;
+		const { field, start, end } = request.time_range;
 		rows.push([
 			t('chat.query.timeRange'),
 			t('chat.query.timeRangeValue', {
+				field,
 				start: start ?? t('chat.query.anyStart'),
 				end: end ?? t('chat.query.anyEnd'),
 			}),
@@ -138,6 +140,9 @@ const requestRows = (request: SemanticRequest): [string, string][] => {
 	if (request.limit != null) rows.push([t('chat.query.limit'), String(request.limit)]);
 	return rows;
 };
+
+/** The most rows an answer keeps: `MAX_ROWS` of `auto_ontology/retrieval/semantic_chat/chat.py`. */
+const KEPT_ROWS = 1000;
 
 const runRows = (query: SemanticQuery): [string, string][] => {
 	const rows: [string, string][] = [];
@@ -156,13 +161,16 @@ const runRows = (query: SemanticQuery): [string, string][] => {
 		const count = String(query.rows);
 		rows.push([
 			t('chat.query.rows'),
-			query.cut ? t('chat.query.rowsCut', { rows: count }) : count,
+			!query.cut
+				? count
+				: query.rows > KEPT_ROWS
+					? t('chat.query.rowsCut')
+					: t('chat.query.rowsPart', { rows: count }),
 		]);
 	}
 	const notes = [
 		query.truncated ? t('chat.query.note.truncated') : null,
 		query.cache ? t('chat.query.note.cache', { cache: query.cache }) : null,
-		query.served_from ? t('chat.query.note.servedFrom', { from: query.served_from }) : null,
 		query.stale ? t('chat.query.note.stale') : null,
 	].filter(Boolean);
 	if (notes.length > 0) rows.push([t('chat.query.run'), notes.join(', ')]);
@@ -184,14 +192,17 @@ const runRows = (query: SemanticQuery): [string, string][] => {
 
 type SemanticQuerySectionProps = {
 	query: SemanticQuery;
-	/** The SQL the gateway planned; the query's own when not given. */
+	/** The SQL the semantic layer compiled; the query's own when not given. */
 	sql?: string;
 	className?: string;
 };
 
-/** What an answer asked of the semantic layer, and the SQL the gateway planned for it. */
+/**
+ * What an answer asked of the semantic layer: the request, the MetricFlow SQL
+ * statement sent for it, and the SQL the semantic layer compiled that to.
+ */
 export const SemanticQuerySection = ({ query, sql, className }: SemanticQuerySectionProps) => {
-	const planned = sql || query.sql || undefined;
+	const compiled = sql || query.sql || undefined;
 	const rows = [
 		...(query.request ? requestRows(query.request) : []),
 		...(query.graph ? graphRows(query.graph) : []),
@@ -222,7 +233,10 @@ export const SemanticQuerySection = ({ query, sql, className }: SemanticQuerySec
 					</div>
 				))}
 			</dl>
-			{planned && <SqlBlock sql={planned} label={t('chat.query.plannedSql')} />}
+			{query.statement && (
+				<SqlBlock sql={query.statement} label={t('chat.query.metricflowSql')} />
+			)}
+			{compiled && <SqlBlock sql={compiled} label={t('chat.query.compiledSql')} />}
 		</AnswerCard>
 	);
 };

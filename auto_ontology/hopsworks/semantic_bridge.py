@@ -2,133 +2,92 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the ontology and the Hopsworks semantic layer share: names, and
-questions.
+"""What the ontology and the Hopsworks semantic layer share: names,
+aggregates and questions.
 
-Names: what the semantic layer accepts as the name of a semantic model,
-entity, dimension, measure, metric or saved query, ported from the semantic
-layer CLI's scaffold (``hopsworks/cli/commands/semantic.py`` in
-hopsworks-api: ``_snake``, ``_valid_name``, ``_element_name``, ``_column``,
-``_claim``, ``_entity_name``), which follows the compiler's rules
-(``hopsworks-semantic/.../validate/Validator.java``): lower case letters,
-digits and underscores, starting with a letter, ending with a letter or a
-digit, at least two characters, no ``__``, never a time grain,
-``metric_time`` or ``mf_internal_uuid``, and for an entity, a dimension or a
-measure never one of the SQL keywords of :data:`ELEMENT_KEYWORDS`.
+Names: a dataset, a field or a saved query is named with lower case letters,
+digits and underscores, starting with a letter, at most
+:data:`MAX_NAME_LENGTH` characters (``hopsworks-semantic-compiler``
+``definitions.NAME``). The generator also keeps a name free of the SQL
+keywords of :data:`ELEMENT_KEYWORDS`, so that a statement a person writes
+needs no quotes.
 
-Questions: a :class:`Suggestion` is a question the semantic layer answers,
-carried by the semantic project as a saved query (:func:`saved_query`).
+Aggregates: a metric of a dataset is an aggregate calculation, such as
+``SUM(quantity * unit_price)``. :func:`aggregate_expr` writes one and
+:func:`aggregate_of` reads one back.
+
+Questions: a :class:`Suggestion` is a question the semantic layer answers
+with one query of one table. A certified one is carried by the semantic
+project as a saved query, a file of MetricFlow SQL (:func:`saved_query_file`).
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+import sqlglot
+import sqlglot.expressions as exp
+
+from auto_ontology.hopsworks.semantic_project import (
+    PATH,
+    Catalog,
+    ProbeFailed,
+    Project,
+    QueryRequest,
+    refuses_the_definition,
+    split_grain,
+)
+from auto_ontology.hopsworks.semantic_sql import (
+    DIALECT,
+    Unrendered,
+    request_of,
+    sent,
+    statement,
+)
 from auto_ontology.utils.plural import plural
 
-GRAINS = frozenset(
-    {
-        "nanosecond",
-        "microsecond",
-        "millisecond",
-        "second",
-        "minute",
-        "hour",
-        "day",
-        "week",
-        "month",
-        "quarter",
-        "year",
-    }
-)
-#: Names the compiler's NAMING rule refuses for any element.
-RESERVED_NAMES = frozenset({"metric_time", "mf_internal_uuid"}) | GRAINS
-#: Words the compiler's RESERVED_KEYWORD rule refuses as the name of an
-#: entity, a dimension or a measure.
+MAX_NAME_LENGTH = 100
+#: Words a statement would have to quote as the name of a table or a field.
 ELEMENT_KEYWORDS = frozenset(
     """
-    and as create distinct for from full having in inner into is join left like natural not
-    null on or right select union using where with
-    """.split()  # noqa: SIM905 - one word per line would take 26 lines
-)
-#: The words the semantic layer's expression parser (Calcite 1.42) does not
-#: read as a column name, such as ``value`` or ``date``: a column named so is
-#: quoted in an ``expr``.
-SQL_KEYWORDS = frozenset(
-    """
-    abs all allocate allow alter and any are array array_max_cardinality as asensitive
-    asof asymmetric at atomic authorization avg begin begin_frame begin_partition
-    between bigint binary bit blob boolean both by call called cardinality cascaded
-    case cast ceil ceiling char char_length character character_length check classifier
-    clob close coalesce collate collect column commit condition connect constraint
-    contains convert corr corresponding count covar_pop covar_samp create cross cube
-    cume_dist current current_row current_transform_group_for_type cursor cycle date
-    datetime day deallocate dec decimal declare default define delete dense_rank deref
-    describe deterministic disallow disconnect distinct double drop dynamic each
-    element else empty end end_frame end_partition equals escape every except exec
-    execute exists exp explain extend external extract false fetch filter first_value
-    float floor for foreign frame_row free friday from full function fusion get global
-    grant group grouping groups having hold hour identity import in indicator initial
-    inner inout insensitive insert int integer intersect intersection interval into is
-    join json_array json_arrayagg json_exists json_object json_objectagg json_query
-    json_scope json_value lag language large last_value lateral lead leading left like
-    like_regex limit ln local lower match match_condition match_number match_recognize
-    matches max measure measures member merge method min minus minute mod modifies
-    module monday month multiset national natural nchar nclob new next no none
-    normalize not nth_value ntile null nullif numeric occurrences_regex octet_length of
-    offset old omit on one only open or order ordinal out outer over overlaps overlay
-    parameter partition pattern per percent percent_rank percentile_cont
-    percentile_disc period permute portion position position_regex power precedes
-    precision prepare prev primary procedure qualify range rank reads real recursive
-    ref references referencing regr_avgx regr_avgy regr_count regr_intercept regr_r2
-    regr_slope regr_sxx regr_sxy regr_syy release reset result return returns revoke
-    right rollback rollup row row_number rows running safe_cast safe_offset
-    safe_ordinal saturday savepoint scope scroll search second seek select sensitive
-    set show similar skip smallint some specific specifictype sql sqlexception sqlstate
-    sqlwarning sqrt start static stddev_pop stddev_samp stream submultiset subset
-    substring substring_regex succeeds sum sunday symmetric system system_time table
-    tablesample then thursday time timestamp timezone_hour timezone_minute tinyint to
-    trailing translate translate_regex translation treat trigger trim trim_array true
-    truncate try_cast tuesday uescape union unique unknown unnest unsigned update upper
-    upsert using uuid value value_of values var_pop var_samp varbinary varchar variant
-    varying versioning wednesday when whenever where width_bucket window with within
-    without year
-    """.split()  # noqa: SIM905 - one word per line would take 368 lines
+    all and any as between by case cast create distinct else end exists for from full group
+    having in inner into is join left like limit natural not null offset on or order over
+    partition range right rows select table then to union using when where window with
+    """.split()  # noqa: SIM905 - one word per line would take 48 lines
 )
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
+
+#: Where the semantic project keeps the certified questions, one saved query
+#: a file, relative to its root.
+SAVED = "models/saved/"
 
 
 def snake(raw: str) -> str:
     """``raw`` in lower snake case, starting with a letter and ending with a
-    letter or digit, with no ``__``."""
+    letter or digit, cut to :data:`MAX_NAME_LENGTH`."""
     name = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")
-    return name if name[:1].isalpha() else f"f_{name}".rstrip("_")
+    name = name if name[:1].isalpha() else f"f_{name}".rstrip("_")
+    return name[:MAX_NAME_LENGTH].rstrip("_")
 
 
 def valid_name(name: str) -> bool:
-    """Whether a :func:`snake` name passes the compiler's NAMING and
-    RESERVED_KEYWORD rules."""
-    return len(name) > 1 and name not in RESERVED_NAMES and name not in ELEMENT_KEYWORDS
+    """Whether ``name`` is one the generator gives a dataset or a field."""
+    return (
+        _IDENTIFIER.match(name) is not None
+        and len(name) <= MAX_NAME_LENGTH
+        and name not in ELEMENT_KEYWORDS
+    )
 
 
 def element_name(raw: str) -> str:
-    """``raw`` as a name the compiler accepts, suffixed ``_value`` when it is
-    too short, reserved or an SQL keyword."""
+    """``raw`` as a name the generator gives, suffixed ``_value`` when it is
+    an SQL keyword."""
     name = snake(raw)
-    return name if valid_name(name) else f"{name}_value"
-
-
-def column_expr(raw: str) -> str:
-    """A feature as the text of an ``expr``: bare when it parses as a column
-    name, else a quoted identifier."""
-    if _IDENTIFIER.match(raw) and raw not in SQL_KEYWORDS:
-        return raw
-    return '"' + raw.replace('"', '""') + '"'
+    return name if valid_name(name) else f"{name[: MAX_NAME_LENGTH - 6]}_value"
 
 
 def claim(name: str, prefix: str, free: Callable[[str], bool]) -> str:
@@ -141,13 +100,21 @@ def claim(name: str, prefix: str, free: Callable[[str], bool]) -> str:
     return candidate
 
 
-def entity_name(column: str, model: str) -> str:
-    """``customer`` for a key ``customer_id``, the model for ``id``; the
-    whole column when the stem is not a valid name."""
+def key_noun(column: str, dataset: str) -> str:
+    """What the key ``column`` of ``dataset`` identifies: ``order`` for
+    ``order_id``, the dataset for ``id``, the column itself for any
+    other."""
     if column == "id":
-        return model
-    stem = snake(column[:-3]) if column.endswith("_id") else ""
-    return stem if valid_name(stem) else element_name(column)
+        return dataset
+    return snake(column.removesuffix("_id"))
+
+
+def relationship_name(column: str, target: str) -> str:
+    """What a relationship over the key ``column`` is named: ``customer``
+    for ``customer_id``; the ``target`` dataset for ``id`` and for a column
+    whose stem is a keyword, as ``order_id``."""
+    noun = key_noun(column, target)
+    return noun if valid_name(noun) else target
 
 
 def _valid(name: str, used: Iterable[str]) -> str:
@@ -156,7 +123,8 @@ def _valid(name: str, used: Iterable[str]) -> str:
     made = re.sub(r"_{2,}", "_", made).strip("_")
     if not made or not made[0].isalpha():
         made = f"n_{made}" if made else "n"
-    if len(made) < 2 or made in RESERVED_NAMES | ELEMENT_KEYWORDS:
+    made = made[: MAX_NAME_LENGTH - 8].rstrip("_")
+    if made in ELEMENT_KEYWORDS:
         made = f"{made}_value"
     taken = set(used)
     candidate, number = made, 2
@@ -167,20 +135,183 @@ def _valid(name: str, used: Iterable[str]) -> str:
 
 
 def semantic_name(name: str, used: Iterable[str] = ()) -> str:
-    """``name`` as the semantic layer accepts the name of a model, entity,
-    dimension, metric or saved query, and not in ``used``."""
+    """``name`` as the semantic layer accepts the name of a dataset, a field
+    or a saved query, and not in ``used``."""
     return _valid(name, used)
+
+
+# ---------------------------------------------------------------------------
+# Aggregates
+# ---------------------------------------------------------------------------
+
+_FUNCTIONS = {
+    "sum": "SUM({})",
+    "count": "COUNT({})",
+    "count_distinct": "COUNT(DISTINCT {})",
+    "average": "AVG({})",
+    "min": "MIN({})",
+    "max": "MAX({})",
+}
+#: The aggregations :func:`aggregate_expr` writes.
+AGGREGATIONS = tuple(_FUNCTIONS)
+_AGGREGATES: dict[type[exp.Expression], str] = {
+    exp.Sum: "sum",
+    exp.Avg: "average",
+    exp.Min: "min",
+    exp.Max: "max",
+}
+
+
+def aggregate_expr(agg: str, expr: str) -> str:
+    """The aggregate calculation ``agg`` of the row-level ``expr``."""
+    return _FUNCTIONS[agg].format(expr)
+
+
+def aggregate_of(expr: str | None) -> tuple[str, str] | None:
+    """``(aggregation, row-level expression)`` of an ``expr`` that is one
+    aggregate of :data:`AGGREGATIONS` over the rows, ``*`` for a count of
+    rows. ``None`` for any other: a filtered or windowed aggregate, an
+    expression over several, one over metrics."""
+    try:
+        tree = sqlglot.parse_one(str(expr or ""), read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return None
+    while isinstance(tree, exp.Paren):
+        tree = tree.this
+    inner = tree.this if isinstance(tree, exp.Expression) else None
+    if isinstance(tree, exp.Count):
+        if isinstance(inner, exp.Distinct):
+            if len(inner.expressions) != 1:
+                return None
+            agg, inner = "count_distinct", inner.expressions[0]
+        else:
+            agg = "count"
+    else:
+        agg = _AGGREGATES.get(type(tree), "")
+    if not agg or inner is None or inner.find(exp.AggFunc, exp.Window) is not None:
+        return None
+    return agg, inner.sql(dialect=DIALECT)
+
+
+def without_filter(expr: str | None) -> str | None:
+    """The aggregate ``expr`` takes over a subset of the rows, over all of
+    them: ``SUM(a)`` for ``SUM(a) FILTER (WHERE c)`` and for ``SUM(CASE WHEN
+    c THEN a ELSE 0 END)``. ``None`` for an ``expr`` that selects no
+    subset."""
+    try:
+        tree = sqlglot.parse_one(str(expr or ""), read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return None
+    while isinstance(tree, exp.Paren):
+        tree = tree.this
+    if isinstance(tree, exp.Filter):
+        return tree.this.sql(dialect=DIALECT)
+    if not isinstance(tree, exp.AggFunc):
+        return None
+    read = tree.this
+    if isinstance(read, exp.Distinct) and len(read.expressions) == 1:
+        read = read.expressions[0]
+    if not isinstance(read, exp.Case) or read.this is not None:
+        return None
+    default = read.args.get("default")
+    adds_nothing = default is None or (
+        isinstance(tree, exp.Sum) and default.sql(dialect=DIALECT) == "0"
+    )
+    if len(read.args["ifs"]) != 1 or not adds_nothing:
+        return None
+    read.replace(read.args["ifs"][0].args["true"])
+    return tree.sql(dialect=DIALECT)
+
+
+_COMMUTES = (exp.Add, exp.Mul, exp.And, exp.Or, exp.EQ, exp.NEQ)
+
+
+def canonical(expr: str | None) -> str:
+    """What ``expr`` computes, comparable across spellings and only for
+    that: the same text for two that differ in case, quotes around names,
+    needless parentheses, spaces, or the order of the operands of ``+``,
+    ``*``, ``=``, ``AND`` and ``OR``. One that does not parse is compared by
+    its text without spaces."""
+    try:
+        tree = sqlglot.parse_one(str(expr or ""), read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return "".join(str(expr or "").split())
+
+    def told(value: Any) -> str:
+        if isinstance(value, list):
+            return f"[{', '.join(told(found) for found in value)}]"
+        if not isinstance(value, exp.Expression):
+            return str(value).lower()
+        node = value.unnest()
+        if isinstance(node, exp.Identifier):
+            return node.name.lower()
+        if isinstance(node, exp.Literal):
+            return repr(node.this) if node.is_string else node.this
+        if isinstance(node, _COMMUTES):
+            return f"{node.key}({', '.join(sorted(told(n) for n in node.flatten()))})"
+        parts = [f"{k}={told(v)}" for k, v in node.args.items() if v not in (None, [])]
+        return f"{node.key}({', '.join(parts)})"
+
+    return told(tree)
+
+
+def fractional(expr: str) -> str:
+    """``expr`` with each division as ``CAST(a AS DOUBLE) / NULLIF(b, 0)``.
+    Trino divides whole numbers as whole numbers, so a ratio of two counts
+    below 1 would read 0, and it fails a query that divides by 0. An
+    ``expr`` that does not parse is given back."""
+    try:
+        tree = sqlglot.parse_one(expr, read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return expr
+    divisions = list(tree.find_all(exp.Div))
+    if not divisions:
+        return expr
+    for division in divisions:
+        numerator = division.this.unnest()
+        if not (
+            isinstance(numerator, exp.Cast)
+            and numerator.is_type(exp.DataType.Type.DOUBLE)
+        ):
+            division.set("this", exp.cast(numerator, "DOUBLE", copy=False))
+        denominator = division.expression.unnest()
+        never_zero = denominator.is_number and float(denominator.name or 1) != 0
+        if not never_zero and not isinstance(denominator, exp.Nullif):
+            division.set(
+                "expression",
+                exp.Nullif(this=denominator, expression=exp.Literal.number(0)),
+            )
+    return tree.sql(dialect=DIALECT)
+
+
+def aggregated(expr: str | None) -> list[str]:
+    """The metrics an ``expr`` reads with ``AGG(...)``, in order."""
+    try:
+        tree = sqlglot.parse_one(str(expr or ""), read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return []
+    found = [
+        node.this.name
+        for node in tree.find_all(exp.Agg)
+        if isinstance(node.this, exp.Column)
+    ]
+    return list(dict.fromkeys(found))
+
+
+# ---------------------------------------------------------------------------
+# Questions
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Suggestion:
-    """A question about the data, as the semantic layer answers it.
+    """A question about the data, as the semantic layer answers it with one
+    query of ``table``, as :class:`QueryRequest` names things.
 
-    ``group_by`` and ``order_by`` use the semantic layer's qualified names,
-    such as ``customer__country`` and ``metric_time__month``; an ``order_by``
-    that starts with ``-`` is descending. ``where`` holds conditions in the
-    semantic layer's template form, such as
-    ``{{ Dimension('order__status') }} = 'COMPLETED'``.
+    ``metrics`` are metrics of that table, and ``group_by`` and ``order_by``
+    names such as ``customer.country`` and ``order_date:month``; an
+    ``order_by`` that starts with ``-`` is descending. ``where`` holds SQL
+    conditions, such as ``status = 'COMPLETED'``.
     """
 
     name: str
@@ -194,58 +325,53 @@ class Suggestion:
     why: str | None = None
     #: A person has confirmed it. Until then it is marked as generated.
     certified: bool = False
+    table: str | None = None
+
+    def request(self) -> QueryRequest:
+        """The query that answers it."""
+        return QueryRequest(
+            table=self.table,
+            metrics=self.metrics,
+            group_by=self.group_by,
+            where=self.where,
+            order_by=self.order_by,
+            limit=self.limit,
+        )
 
 
-def _reference(name: str) -> str:
-    """A qualified group-by name in the form a manifest refers to it by."""
-    base, _, last = name.rpartition("__")
-    if base and last in GRAINS:
-        return f"TimeDimension('{base}', '{last}')"
-    return f"Dimension('{name}')" if base else f"Entity('{name}')"
+def saved_path(name: str) -> str:
+    return f"{SAVED}{name}.sql"
 
 
-def saved_query(suggestion: Suggestion) -> dict[str, Any]:
-    """``suggestion`` as a saved query of a manifest.
+def _config_text(text: str, limit: int) -> str:
+    """``text`` as a literal of a saved query's ``config(...)`` header, which
+    is read up to its first ``) }}``."""
+    flat = re.sub(r"\}(?=\})", "} ", " ".join(text.split()))
+    return repr(flat[:limit])
 
-    A saved query is the only form in which the semantic layer keeps a
-    question, and it has no state of its own, so one that no person has
-    certified says so in its label and description.
-    """
-    order_by = []
-    for name in suggestion.order_by:
-        descending = name.startswith("-")
-        name = name.lstrip("-")
-        target = f"Metric('{name}')" if name in suggestion.metrics else _reference(name)
-        order_by.append(f"{target}.descending(True)" if descending else target)
-    parameters: dict[str, Any] = {
-        "metrics": list(suggestion.metrics),
-        "group_by": [_reference(name) for name in suggestion.group_by],
-    }
-    if suggestion.where:
-        parameters["where"] = {
-            "where_filters": [
-                {"where_sql_template": condition} for condition in suggestion.where
-            ]
-        }
-    if order_by:
-        parameters["order_by"] = order_by
-    if suggestion.limit is not None:
-        parameters["limit"] = suggestion.limit
-    status = (
-        "Certified in the ontology."
-        if suggestion.certified
-        else "Generated by the ontology, not yet certified."
+
+def _mark(system: str) -> str:
+    return f"meta={{'ontology': {{'system': {system!r}}}}}"
+
+
+def saved_query_file(suggestion: Suggestion, sql: str, system: str) -> str:
+    """The saved query of ``suggestion``, a certified question, whose query
+    is the MetricFlow SQL ``sql``: its ``config(...)`` header, read as
+    literals, then the statement. The header names the ontology system that
+    wrote the file."""
+    description = " ".join(filter(None, ("Certified in the ontology.", suggestion.why)))
+    return (
+        "{{ config(metricflow=true, "
+        f"label={_config_text(suggestion.question, 255)}, "
+        f"description={_config_text(description, 1000)}, "
+        f"{_mark(system)}) }}}}\n{sql}\n"
     )
-    label = suggestion.question.strip()
-    if not suggestion.certified:
-        label = f"{label[:243]} (suggested)"
-    return {
-        "name": suggestion.name,
-        "label": label[:255],
-        "description": " ".join(filter(None, (status, suggestion.why)))[:1000],
-        "query_params": parameters,
-        "exports": [],
-    }
+
+
+def written_by(content: str | None, system: str) -> bool:
+    """Whether a saved query's file is one :func:`saved_query_file` wrote
+    for ``system``."""
+    return _mark(system) in (content or "").split("\n", 1)[0]
 
 
 @dataclass(frozen=True)
@@ -259,59 +385,49 @@ class Asked:
     users: int
 
 
-def _qualified(reference: Any) -> str | None:
-    """A group-by of a recorded request as a qualified name."""
-    if isinstance(reference, str):
-        return reference
-    if not isinstance(reference, Mapping) or not reference.get("name"):
-        return None
-    if reference.get("grain"):
-        return f"{reference['name']}__{reference['grain']}"
-    part = reference.get("datePart", reference.get("date_part"))
-    return f"{reference['name']}__extract_{part}" if part else str(reference["name"])
-
-
 def _words(name: str) -> str:
-    base, _, last = name.rpartition("__")
-    if base and last in GRAINS:
-        return f"per {last}"
-    return last.replace("_", " ")
+    path, grain = split_grain(name)
+    if grain is not None:
+        return f"per {grain}"
+    return path.rpartition(PATH)[2].replace("_", " ")
 
 
-def asked(history: Iterable[Mapping[str, Any]]) -> list[Asked]:
+def asked(history: Iterable[Mapping[str, Any]], catalog: Catalog) -> list[Asked]:
     """The questions in a semantic project's query history, most asked first.
 
     ``history`` are the rows of the client's ``SemanticProject.query_history``
-    as mappings. A question is the metrics and the grouping of a query that
-    succeeded and returned rows; two queries that differ only in their
-    conditions, order or limit are one question, counted by executions and by
-    members. Conditions are left out on purpose: they hold the values a member
-    filtered on, which are nobody else's to read and no part of a question
-    worth offering to everyone. A run of a saved query is not counted: it is a
-    question the project already has.
+    as mappings, and ``catalog`` the served build's. A question is the
+    table, the metrics and the grouping of a statement that succeeded and
+    returned rows, read back from its MetricFlow SQL
+    (:func:`~auto_ontology.hopsworks.semantic_sql.request_of`), so only a
+    statement whose columns are metrics and group-bys of one table counts;
+    two that differ only in
+    their conditions, order or limit are one question, counted by executions
+    and by members. Conditions are left out on purpose: they hold the values
+    a member filtered on, which are nobody else's to read and no part of a
+    question worth offering to everyone. A run of a saved query is not
+    counted: it is a question the project already has.
     """
-    found: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[int, set[str]]] = {}
+    found: dict[tuple[str, tuple[str, ...], tuple[str, ...]], tuple[int, set[str]]] = {}
     for row in history:
-        request = row.get("request")
-        if isinstance(request, str):
-            try:
-                request = json.loads(request)
-            except ValueError:
-                continue
-        if not isinstance(request, Mapping) or request.get("savedQuery"):
+        text = sent(row.get("request"))
+        if text is None:
             continue
         if str(row.get("status", "")).upper() != "SUCCEEDED" or not row.get("rows"):
             continue
-        metrics = tuple(sorted(str(metric) for metric in request.get("metrics") or []))
-        if not metrics:
+        request = request_of(text, catalog)
+        if request is None or not request.metrics or request.table is None:
             continue
-        references = [_qualified(found) for found in request.get("groupBy") or []]
-        group_by = tuple(sorted(name for name in references if name))
-        times, users = found.get((metrics, group_by), (0, set()))
-        found[(metrics, group_by)] = (times + 1, users | {str(row.get("user"))})
+        key = (
+            request.table,
+            tuple(sorted(request.metrics)),
+            tuple(sorted(request.group_by)),
+        )
+        times, users = found.get(key, (0, set()))
+        found[key] = (times + 1, users | {str(row.get("user"))})
     questions = []
-    for (metrics, group_by), (times, users) in found.items():
-        shape = "|".join((*metrics, "", *group_by))
+    for (table, metrics, group_by), (times, users) in found.items():
+        shape = "|".join((table, "", *metrics, "", *group_by))
         digest = hashlib.sha256(shape.encode()).hexdigest()[:8]
         dimensions = [
             _words(name) for name in group_by if not _words(name).startswith("per ")
@@ -333,6 +449,7 @@ def asked(history: Iterable[Mapping[str, Any]]) -> list[Asked]:
                         f"Asked {plural(times, 'time')} by "
                         f"{plural(len(users), 'member')}."
                     ),
+                    table=table,
                 ),
                 times,
                 len(users),
@@ -341,24 +458,27 @@ def asked(history: Iterable[Mapping[str, Any]]) -> list[Asked]:
     return sorted(questions, key=lambda q: (-q.users, -q.times, q.suggestion.name))
 
 
-def unanswerable(project: Any, suggestion: Suggestion) -> str | None:
-    """Why the semantic project ``project`` of the ``hopsworks`` client cannot
-    answer ``suggestion``, or ``None`` when it answers with rows.
+def unanswerable(
+    project: Project, suggestion: Suggestion, catalog: Catalog
+) -> str | None:
+    """Why ``project`` cannot answer ``suggestion`` on the build whose
+    catalog is ``catalog``, or ``None`` when it answers with rows.
 
-    The question is run as the caller, on the project's current build and
-    with at most ten rows asked for, so it need not be a saved query yet. A
-    suggestion is worth keeping only if this returns ``None``.
+    The question is run as the caller ``project`` is bound to, with at most
+    ten rows asked for, so it need not be a saved query yet. A suggestion is
+    worth keeping only if this returns ``None``. Raises :class:`ProbeFailed`
+    when the run says nothing of the question: it timed out, the login was
+    refused, or the gateway or Trino failed for another reason than the
+    statement as written or Trino's analysis of it.
     """
+    request = replace(suggestion.request(), limit=min(suggestion.limit or 10, 10))
     try:
-        rows = project.query(
-            metrics=list(suggestion.metrics),
-            group_by=list(suggestion.group_by) or None,
-            where=list(suggestion.where) or None,
-            order_by=list(suggestion.order_by) or None,
-            limit=min(suggestion.limit or 10, 10),
-            dataframe_type="python",
-        )
+        rows = project.execute(statement(request, catalog), request.columns()).rows
+    except Unrendered as refused:
+        return str(refused)
     except Exception as exc:
+        if not refuses_the_definition(exc):
+            raise ProbeFailed(str(exc) or type(exc).__name__) from exc
         return f"the semantic layer refused it: {exc}"
     return None if rows else "it returns no rows"
 

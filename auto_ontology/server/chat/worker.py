@@ -294,6 +294,7 @@ def _serve(
             evidence,
             user_id,
             conversation_id,
+            member_token,
         ) = payload
         try:
             refused = _refusals_since()
@@ -302,12 +303,16 @@ def _serve(
             saved = starting.find(question, list_suggestions())
             if saved is not None:
                 try:
-                    for event in chat.starting(question, saved):
+                    for event in chat.starting(question, saved, token=member_token):
                         refused()
                         out_q.put((_TAG_EVENT, event))
                     continue
                 except (QueryRefused, QueryFailed) as error:
-                    logger.info("A starting question's saved query: %s", error)
+                    # The type alone: Trino's text may quote a value of the rows.
+                    logger.info(
+                        "A starting question's saved query did not run: %s",
+                        type(error).__name__,
+                    )
             is_follow_up, processing_question = resolve_follow_up(
                 question=question,
                 history=conversation_history,
@@ -335,6 +340,7 @@ def _serve(
                 asker=user_id,
                 conversation_id=conversation_id,
                 history=conversation_history,
+                member_token=member_token,
             )
             refused()
             for event in chat.stream(asked):
@@ -425,6 +431,7 @@ class PrewarmedWorker:
         evidence: str | None = None,
         user_id: str | None = None,
         conversation_id: str | None = None,
+        member_token: str | None = None,
     ) -> None:
         """Ask *question*.
 
@@ -433,7 +440,10 @@ class PrewarmedWorker:
         ``None`` for a question asked outside a conversation.
         *evidence* is optional authoritative evidence kept separate from
         the question. *user_id* and *conversation_id* are who asked where,
-        which a drafted metric records.
+        which a drafted metric records. *member_token* is the asker's token
+        for the semantic layer, which the question's queries run with; it
+        crosses the queue to this question's run alone and is kept by
+        nothing.
 
         A worker whose startup failed has no child reading the input pipe, so
         nothing is queued. ``events()`` then reports the startup error.
@@ -449,6 +459,7 @@ class PrewarmedWorker:
                     evidence,
                     user_id,
                     conversation_id,
+                    member_token,
                 ),
             )
         )

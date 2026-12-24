@@ -1095,21 +1095,24 @@ class _Analysis:
         if reads:
             parts.append(f"Its query reads {reads}.")
         if query.get("name"):
+            certified = analysis["state"] == s.ANALYSIS_STATE_CERTIFIED
             parts.append(
-                f"It is the saved query {query['name']} of the semantic project; "
-                "certified, it is an example the chat retrieves, and rejected, "
-                "it is never suggested again."
+                f"{'It is' if certified else 'Certified, it becomes'} the saved "
+                f"query {query['name']} of the semantic project and an example the "
+                "chat retrieves; rejected, it is never suggested again."
             )
         return " ".join(parts)
 
 
 def _query_words(query: dict[str, Any]) -> str:
-    """A semantic query in words: its metrics, what they are grouped by,
-    its conditions, its order and its row limit."""
+    """A semantic query in words: its metrics and their table, what they are
+    grouped by, its conditions, its order and its row limit."""
     metrics = ", ".join(query.get("metrics") or [])
     if not metrics:
         return ""
     text = f"the metrics {metrics}"
+    if query.get("table"):
+        text += f" of the table {query['table']}"
     if query.get("database"):
         text += f" of the database {query['database']}"
     if query.get("group_by"):

@@ -4,55 +4,71 @@
 
 """The system's semantic project, published from the ontology (plan D40).
 
-One semantic project per system, in the dbt format, rooted at
-``Resources/ontology/<slug>/semantic``, which every member can read, named as
-``ontology.yaml`` says (the system's name made valid by default) and
-``FOLLOW`` unless it says ``PINNED``. It is created on first use
-(:func:`ensure_project`), with ``dbt_project.yml`` and the day time spine's
-``models:`` entry written once, and recorded in ``system.yaml``. A project
-found under its name, or by the id ``system.yaml`` records, is the system's
-only while it is rooted there; one rooted elsewhere, or a recorded id that no
-longer names a project, stops the publication before anything is written or
-recorded (:class:`ProjectConflict`).
+One semantic project per system, rooted at ``Resources/ontology/<slug>/semantic``,
+which every member can read, named as ``ontology.yaml`` says (the system's
+name made valid by default) and ``FOLLOW`` unless it says ``PINNED``. It is
+created on first use (:func:`ensure_project`) and recorded in
+``system.yaml``. A project found under its name, or by the id
+``system.yaml`` records, is the system's only while it is rooted there; one
+rooted elsewhere, or a recorded id that no longer names a project, stops the
+publication before anything is written or recorded
+(:class:`ProjectConflict`).
 
 An existing project the system adopted (``semantic_project.root`` in
-``ontology.yaml``) is rooted where it is and keeps its own mode and
-``dbt_project.yml``: it is never created, recorded ``created: false`` so
-deleting the system keeps it, and refused while its ``models/generated.yml``
-was generated from another system.
+``ontology.yaml``) is rooted where it is and keeps its own mode: it is never
+created, recorded ``created: false`` so deleting the system keeps it, and
+refused while its ``models/generated.yml`` was generated from another system.
 
 Its files, and who writes them:
 
-  dbt_project.yml, models/time_spine.yml  this module, once
   models/generated.yml                    this module, replaced whole
-  models/drafted/<metric>.yml             the app, on a confirmed draft
-  anything else under models/             people, in Hopsworks; never touched
+  models/saved/<name>.sql                 this module: the certified
+                                          questions, each marked with the
+                                          system that wrote it
+  models/drafted/<dataset>.<metric>.yml   the app, on a confirmed draft; a
+                                          publication deletes one whose
+                                          dataset no file declares any
+                                          more, or that the layer refuses
+  anything else                           people, in Hopsworks; never touched
 
-A publication (:func:`publish`) is one save, so that no background compile
-can serve half of one: the generated file is validated as an unsaved buffer
-over the stored files, what the layer refuses is left out and said, the file
-is saved with the ETag read (``If-None-Match: *`` the first time), and the
-project is compiled. Its three ways of failing are handled apart:
+A publication (:func:`publish`) validates every file it writes as unsaved
+buffers over the stored files, leaves out what the layer refuses and says
+so, saves each changed file with the ETag read (``If-None-Match: *`` for a
+new one) and compiles the project. A saved query this system wrote that the
+publication no longer carries, and a drafted file it leaves out, is deleted
+first, then the generated file is saved, then the saved queries, so that a
+compile in between reads no saved query or drafted metric of a dataset or a
+metric that is gone. Its three ways of failing are handled apart:
 
-  412 on the save     someone else wrote the file: read it again and start
-                      over
-  INVALID build       restore what the file held, only when its ETag is still
-                      the one this run saved, and compile again
+  412 on a save       someone else wrote the file: put back the files this
+                      attempt deleted, read the files again and start over,
+                      and after :data:`SAVE_ATTEMPTS` restore what this run
+                      wrote
+  refused or raised   a later attempt the layer refuses, or a read, save or
+                      validation that raises, restores what this run wrote
+  INVALID build       restore what each file held, only when its ETag is
+                      still the one this run saved, and compile again
   unknown outcome     a compile that timed out or failed in flight: the
                       project's builds are read before anything is decided
 
 In ``PINNED`` nothing is served until a build is promoted, so the first valid
 build is promoted once; after that only people promote. A build the project
-makes current, which the gateway does not answer from within
-:data:`SERVING_WAIT_SECONDS`, fails the publication. Once the build is
-served, each generated metric must answer one query of one row, and the
-ones the gateway refuses as written, or Trino's analysis refuses, are left
-out by a second publication; a probe that times out, is refused access or
-meets a failing service checks nothing, and the metrics stay. Then the
-suggested questions are checked against it and carried as saved queries
-(:class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`), and the
-graph mirrors the served build
-(:func:`~auto_ontology.hopsworks.semantic_mirror.mirror`).
+makes current, which the gateway does not answer from, or from a build
+compiled after it, within the gateway's session time and
+:data:`SERVING_MARGIN_SECONDS` (:func:`serving_wait`), fails the
+publication. Once the build is served, each generated metric must pass
+Trino's analysis in a query of no row, and the ones it refuses are left out
+by a second publication; one the gateway refuses as written is asked again
+for as long, since a replica may still answer from the build before, and
+stays unchecked if it is still refused (:func:`refused_metrics`); a probe
+that times out, is refused access or meets a failing service checks
+nothing, and the metrics stay. Then the
+stored questions are checked against it
+(:class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`), the certified
+ones that answer, and those a failure left unchecked, are carried as saved
+queries, and the graph mirrors the served build
+(:func:`~auto_ontology.hopsworks.semantic_mirror.mirror`). Probes and checks
+run as the job's Hopsworks login and keep no row.
 
 A system whose generated file would pass the 1 MiB a definition file may
 hold stops with that message (:class:`TooLarge`).
@@ -68,12 +84,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from auto_ontology.hopsworks.semantic_bridge import Suggestion, saved_query
+from auto_ontology.hopsworks.semantic_bridge import SAVED, Suggestion, written_by
 from auto_ontology.hopsworks.semantic_generate import (
+    DRAFTED,
     GENERATED,
     MAX_FILE_BYTES,
     Ask,
     Generated,
+    Key,
     Previous,
     Reserved,
     Schema,
@@ -84,43 +102,25 @@ from auto_ontology.hopsworks.semantic_project import (
     FINAL,
     Build,
     FileChanged,
+    Issue,
     ProbeFailed,
     Project,
+    StoredFile,
     status_of,
 )
+from auto_ontology.hopsworks.semantic_sql import probe
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
 SKIPPED = "skipped: "
-DBT_PROJECT = "dbt_project.yml"
-TIME_SPINE = "models/time_spine.yml"
-#: The day time spine's ``models:`` entry (``DOCS/sl/time_spine.md``): a
-#: cumulative or offset metric needs it (plan fact 11). The feature group
-#: ``time_spine_day`` is the factory's to create.
-TIME_SPINE_YML = """\
-models:
-  - name: time_spine_day
-    time_spine:
-      standard_granularity_column: date_day
-    columns:
-      - name: date_day
-        granularity: day
-"""
-_DBT_PROJECT_YML = """\
-name: {name}
-version: "1.0.0"
-config-version: 2
-profile: hopsworks
-model-paths: ["models"]
-"""
 HEADER = (
     "# Generated from the ontology of system {system}. Each publication replaces\n"
     "# this file whole: write your own definitions in another file under models/.\n"
 )
 
-#: Saves tried when someone else keeps writing the file.
+#: Saves tried when someone else keeps writing the files.
 SAVE_ATTEMPTS = 3
 #: Validations of one publication, each leaving out what the last refused.
 VALIDATE_ROUNDS = 8
@@ -130,10 +130,18 @@ _BUSY = 429
 #: How long a compile whose outcome is unknown is waited for, read from the
 #: project's builds.
 OUTCOME_WAIT_SECONDS = 180.0
-#: How long a new build may take to reach this process: the gateway keeps
-#: each caller's view of a project for up to a minute.
-SERVING_WAIT_SECONDS = 90.0
+#: The gateway's session time when it does not say (``sessionCacheSeconds``
+#: of the chart), and what a wait for a newly served build adds to it.
+SESSION_SECONDS = 60
+SERVING_MARGIN_SECONDS = 30.0
 POLL_SECONDS = 5.0
+
+
+def serving_wait(session_seconds: int | None) -> float:
+    """How long a newly served build may take to reach a caller: the
+    gateway keeps each caller's view of a project, and with it the build it
+    answers from, for ``session_seconds``, as the gateway advertises it."""
+    return float(session_seconds or SESSION_SECONDS) + SERVING_MARGIN_SECONDS
 
 
 class TooLarge(Exception):
@@ -154,7 +162,7 @@ class Clock:
 @dataclass
 class Published:
     """What a publication did: the build it made, ``None`` when it made
-    none, and the generated file as it saved it."""
+    none, and the definitions as it saved them."""
 
     build: Build | None
     generated: Generated | None = None
@@ -183,8 +191,8 @@ class Publication:
     system's feature store was not compiled; ``failed`` otherwise: an error,
     nothing published, an ``INVALID`` or ``FAILED`` build, one whose outcome
     stayed unknown, or a build the project made current that the gateway did
-    not answer from within :data:`SERVING_WAIT_SECONDS`. ``project`` is the
-    system's semantic project once it was found or created.
+    not answer from within :func:`serving_wait`. ``project`` is the system's
+    semantic project once it was found or created.
     """
 
     state: str
@@ -203,10 +211,10 @@ def _issues(build: Build, limit: int = 20) -> list[str]:
     return lines
 
 
-def _validate(project: Project, text: str, clock: Clock) -> Build:
+def _validate(project: Project, files: Mapping[str, str | None], clock: Clock) -> Build:
     for attempt in range(BUSY_ATTEMPTS):
         try:
-            return project.validate({GENERATED: text})
+            return project.validate(files)
         except Exception as error:
             if status_of(error) != _BUSY or attempt == BUSY_ATTEMPTS - 1:
                 raise
@@ -214,37 +222,124 @@ def _validate(project: Project, text: str, clock: Clock) -> Build:
     raise AssertionError("unreachable")
 
 
+@dataclass
+class _Stored:
+    """The project's files as one attempt read them: the text of every
+    definition file the generator must not take a name of, and the version
+    of each file the publication writes or may delete."""
+
+    others: dict[str, str] = field(default_factory=dict)
+    #: The generated file and this system's saved queries, by path.
+    own: dict[str, StoredFile] = field(default_factory=dict)
+    #: The files of confirmed drafts, by path, which are among ``others``.
+    drafted: dict[str, StoredFile] = field(default_factory=dict)
+
+    def declared(self) -> set[str]:
+        """The tables the files people wrote declare."""
+        return reserved(
+            {
+                path: text
+                for path, text in self.others.items()
+                if path not in self.drafted
+            }
+        ).tables
+
+
+@dataclass(frozen=True)
+class _Valid:
+    """The files a publication saves, and the drafted files it deletes, with
+    why."""
+
+    files: dict[str, str]
+    left: dict[str, str]
+
+
+def _orphaned(
+    stored: _Stored,
+    generated: Generated,
+    declared: set[str],
+    refused: Mapping[str, str],
+) -> dict[str, str]:
+    """The drafted files that add to a dataset neither ``generated`` nor a
+    file people wrote declares, with why: the layer's reason for a dataset it
+    refused (``refused``, by name), which ``generated`` then left out."""
+    found = {}
+    datasets = {dataset.name for dataset in generated.datasets} | declared
+    for path, read in stored.drafted.items():
+        gone = sorted(set(reserved({path: read.content or ""}).fields) - datasets)
+        if not gone:
+            continue
+        found[path] = "; ".join(
+            f"the semantic layer refuses its dataset {name}: {refused[name]}"
+            if name in refused
+            else f"no file declares its dataset {name} any more"
+            for name in gone
+        )
+    return found
+
+
+def _drafted_path(issue: Issue, drafted: Mapping[str, StoredFile]) -> str | None:
+    """The drafted file ``issue`` is about: by its file, or by the
+    calculation it names, as ``<dataset>.<metric>`` names a drafted file."""
+    if issue.file in drafted:
+        return issue.file
+    element = issue.element or ""
+    if issue.file is None and element.startswith("calculation:"):
+        path = f"{DRAFTED}{element.removeprefix('calculation:')}.yml"
+        return path if path in drafted else None
+    return None
+
+
 def _validated(
-    project: Project, generated: Generated, report: list[str], clock: Clock
-) -> str | None:
-    """The generated file once the layer accepts it as an unsaved buffer
-    over the stored files, its refused elements left out; ``None`` when the
-    layer refuses something outside it, which this cannot fix."""
+    project: Project,
+    generated: Generated,
+    stored: _Stored,
+    report: list[str],
+    clock: Clock,
+) -> _Valid | None:
+    """The files of ``generated`` once the layer accepts them as unsaved
+    buffers over the stored files, the saved queries this system wrote left
+    out unless ``generated`` carries them again, its refused elements
+    dropped, and the drafted files left out that add to a dataset no file
+    declares any more or that the layer refuses; ``None`` when the layer
+    refuses something else, which this cannot fix."""
+    stale = [path for path in stored.own if path != GENERATED]
+    declared = stored.declared()
+    left: dict[str, str] = {}
+    refused: dict[str, str] = {}
     for _ in range(VALIDATE_ROUNDS):
-        text = generated.render()
-        checked = _validate(project, text, clock)
+        files = generated.files()
+        for path, why in _orphaned(stored, generated, declared, refused).items():
+            left.setdefault(path, why)
+        checked = _validate(project, {**dict.fromkeys([*stale, *left]), **files}, clock)
         problems = [
             issue
             for issue in checked.issues
             if issue.level == "ERROR"
-            or (issue.rule == "UNSUPPORTED" and issue.file == GENERATED)
+            or (issue.rule == "UNSUPPORTED" and issue.file in files)
         ]
         if not problems:
-            return text
+            return _Valid(files, left)
         dropped = False
         foreign = []
         for issue in problems:
-            ours = issue.file == GENERATED or (issue.file is None and issue.element)
-            if ours and issue.element:
-                dropped |= generated.drop(
-                    issue.element, f"{issue.rule}: {issue.message}"
-                )
-            elif issue.level == "ERROR":
+            why = f"{issue.rule}: {issue.message}"
+            ours = issue.file in files or (issue.file is None and issue.element)
+            if ours and issue.element and generated.drop(issue.element, why):
+                if issue.element.startswith("dataset:"):
+                    refused[issue.element.removeprefix("dataset:")] = why
+                dropped = True
+                continue
+            drafted = _drafted_path(issue, stored.drafted)
+            if drafted is not None and issue.level == "ERROR":
+                dropped |= drafted not in left
+                left.setdefault(drafted, why)
+            elif not (ours and issue.element) and issue.level == "ERROR":
                 foreign.append(issue)
         if foreign or not dropped:
             report.append(
                 "nothing published: the semantic layer refuses what the generated "
-                "file cannot leave out"
+                "files cannot leave out"
             )
             report += [f"  {issue}" for issue in (foreign or problems)[:20]]
             return None
@@ -252,51 +347,105 @@ def _validated(
     return None
 
 
-def _others(project: Project) -> dict[str, str]:
-    """The text of every definition file but the generated one."""
-    found = {}
-    for stored in project.list_files():
-        if stored.path == GENERATED or not stored.path.endswith((".yml", ".yaml")):
-            continue
-        read = project.read_file(stored.path)
-        if read is not None and read.content is not None:
-            found[stored.path] = read.content
+def _stored(project: Project, system: str) -> _Stored:
+    found = _Stored()
+    for listed in project.list_files():
+        path = listed.path
+        if path == GENERATED or (path.startswith(SAVED) and path.endswith(".sql")):
+            read = project.read_file(path)
+            if read is None:
+                continue
+            if path == GENERATED or written_by(read.content, system):
+                found.own[path] = read
+                continue
+            found.others[path] = read.content or ""
+        elif path.endswith(".sql"):
+            # A saved query takes its file's name, which is all a name needs.
+            found.others[path] = ""
+        elif path.endswith((".yml", ".yaml")):
+            read = project.read_file(path)
+            if read is not None and read.content is not None:
+                found.others[path] = read.content
+                if path.startswith(DRAFTED):
+                    found.drafted[path] = read
     return found
 
 
-def _newest(project: Project) -> int | None:
-    builds = [b.id for b in project.builds() if b.id is not None]
-    return max(builds) if builds else None
+def newest(project: Project) -> int | None:
+    """The id of the build the project started last, the first listed;
+    ``None`` before any. A compile of files an earlier build compiled
+    reuses that build, which is then the newest under its old id: build ids
+    name builds and say nothing of their order."""
+    builds = project.builds()
+    return builds[0].id if builds else None
 
 
-def _compiled(
-    project: Project, before: int | None, report: list[str], clock: Clock
+def compiled(
+    project: Project,
+    before: int | None,
+    clock: Clock,
+    report: list[str] | None = None,
 ) -> Build | None:
-    """The build a compile made, or the newest build after ``before`` once it
-    is final when the compile's outcome is unknown; ``None`` when none
-    appears in :data:`OUTCOME_WAIT_SECONDS`."""
+    """The build a compile made. When its outcome is unknown, the builds are
+    read until the one listed newest is final and another than ``before``,
+    what :func:`newest` gave before the files were written; ``None`` when
+    none is in :data:`OUTCOME_WAIT_SECONDS`. ``report`` gets a line for each
+    failure."""
+    said = report if report is not None else []
     try:
         return project.compile()
     except Exception as error:
-        report.append(f"the compile's outcome is unknown ({error}); reading the builds")
+        logger.warning("The compile's outcome is unknown", exc_info=True)
+        said.append(f"the compile's outcome is unknown ({error}); reading the builds")
     started = clock.now()
     while True:
         try:
-            newer = [
-                b
-                for b in project.builds()
-                if b.id is not None and (before is None or b.id > before)
-            ]
+            head = next(iter(project.builds()), None)
         except Exception as error:
-            report.append(f"cannot read the builds: {error}")
-            newer = []
-        if newer:
-            newest = max(newer, key=lambda b: b.id or 0)
-            if newest.status in FINAL:
-                return project.build(newest.id) if newest.status != "VALID" else newest
+            said.append(f"cannot read the builds: {error}")
+            head = None
+        if head is not None and head.id != before and head.status in FINAL:
+            return head if head.status == "VALID" else project.build(head.id)
         if clock.now() - started >= OUTCOME_WAIT_SECONDS:
             return None
         clock.sleep(POLL_SECONDS)
+
+
+@dataclass(frozen=True)
+class _Written:
+    """A file the publication changed: what it held before (``None`` for a file
+    it created) and the ETag of what it holds now (``None`` once deleted)."""
+
+    path: str
+    before: StoredFile | None
+    etag: str | None
+
+
+def _save(
+    project: Project,
+    valid: _Valid,
+    stored: _Stored,
+    written: list[_Written],
+) -> None:
+    """Delete the stale saved queries and the drafted files left out, then
+    save the generated file, then the saved queries that changed, adding
+    each to ``written``. Raises :class:`FileChanged` when someone else wrote
+    one of them."""
+    files = valid.files
+    gone = {path: stored.own[path] for path in stored.own if path not in files}
+    gone |= {path: stored.drafted[path] for path in valid.left}
+    for path in sorted(gone):
+        found = gone[path]
+        project.delete_file(path, found.etag or "")
+        written.append(_Written(path, found, None))
+    for path in sorted(files, key=lambda path: (path != GENERATED, path)):
+        before = stored.own.get(path)
+        if before is not None and before.content == files[path]:
+            continue
+        saved = project.save_file(
+            path, files[path], before.etag if before is not None else None
+        )
+        written.append(_Written(path, before, saved.etag))
 
 
 def publish(
@@ -304,10 +453,12 @@ def publish(
     make: Make,
     clock: Clock | None = None,
     *,
+    system: str,
     owner: str | None = None,
 ) -> Published:
-    """Generate the file (``make`` of the other files' names and the stored
-    file), validate, save and compile it, as the module says.
+    """Generate the files (``make`` of the other files' names and the stored
+    generated file), validate, save and compile them, as the module says.
+    ``system`` is the ontology system whose saved queries the project holds.
 
     ``owner`` is the system an adopted project's generated file must come
     from: each attempt checks the file it read, the version whose ETag
@@ -321,63 +472,80 @@ def publish(
     """
     clock = clock or Clock()
     report: list[str] = []
+    written: list[_Written] = []
+    before: int | None = None
     for _ in range(SAVE_ATTEMPTS):
-        stored = project.read_file(GENERATED)
-        if owner is not None:
-            _refuse_foreign(project, stored, owner)
-        generated = make(
-            reserved(_others(project)),
-            Previous.parse(stored.content if stored is not None else None),
-        )
-        text = _validated(project, generated, report, clock)
-        if text is None:
-            return Published(None, generated, [*generated.report, *report])
-        size = len(text.encode("utf-8"))
-        if size > MAX_FILE_BYTES:
-            raise TooLarge(
-                f"the generated semantic project is {size} bytes, past the "
-                f"{MAX_FILE_BYTES} bytes one definition file may hold; this version "
-                "stops here (about 155 tables of 25 columns, or 480 narrow ones, fit)"
+        attempt = len(written)
+        try:
+            stored = _stored(project, system)
+            generated_file = stored.own.get(GENERATED)
+            if owner is not None:
+                _refuse_foreign(project, generated_file, owner)
+            generated = make(
+                reserved(stored.others),
+                Previous.parse(
+                    generated_file.content if generated_file is not None else None
+                ),
             )
-        before = _newest(project)
-        if stored is not None and stored.content == text:
-            saved = stored
-        else:
-            try:
-                saved = project.save_file(
-                    GENERATED, text, stored.etag if stored is not None else None
+            valid = _validated(project, generated, stored, report, clock)
+            if valid is None:
+                if written:
+                    _restore(project, written, report, clock)
+                return Published(None, generated, [*generated.report, *report])
+            files = valid.files
+            size = len(files[GENERATED].encode("utf-8"))
+            if size > MAX_FILE_BYTES:
+                raise TooLarge(
+                    f"the generated semantic project is {size} bytes, past the "
+                    f"{MAX_FILE_BYTES} bytes one definition file may hold; this "
+                    "version stops here (about 155 tables of 25 columns, or 480 "
+                    "narrow ones, fit)"
                 )
-            except FileChanged:
-                report.append(
-                    f"{GENERATED} changed while it was being published; reading it again"
-                )
-                continue
-        build = _compiled(project, before, report, clock)
+            before = newest(project)
+            _save(project, valid, stored, written)
+        except FileChanged as changed:
+            report.append(f"{changed}; reading the semantic project again")
+            _put_back(project, written, attempt, report)
+            continue
+        except Exception:
+            if written:
+                try:
+                    _restore(project, written, report, clock)
+                except Exception:
+                    logger.exception("Could not restore the files this run wrote")
+            raise
+        report += [
+            f"drafted metric {path} deleted: {why}"
+            for path, why in sorted(valid.left.items())
+        ]
+        build = compiled(project, before, clock, report)
         report = [*generated.report, *report]
         if build is None:
             report.append(
-                f"no build of {GENERATED} appeared in {OUTCOME_WAIT_SECONDS:.0f} s; "
-                "the next compile decides"
+                f"no build of the published files appeared in "
+                f"{OUTCOME_WAIT_SECONDS:.0f} s; the next compile decides"
             )
             return Published(None, generated, report)
         if build.status == "INVALID":
             report.append(f"build {build.id} is INVALID:")
             report += _issues(build)
-            if saved is stored:
-                report.append(
-                    f"{GENERATED} is what it was before this run: nothing to restore"
-                )
+            if not written:
+                report.append("the files are what they were before this run")
             else:
-                _restore(project, stored, saved.etag, build, report, clock)
+                _restore(project, written, report, clock)
             return Published(build, generated, report)
         if build.status == "FAILED":
             report.append(
-                f"build {build.id} FAILED; the file stays and the next compile "
-                "tries it again:"
+                f"build {build.id} FAILED; the files stay and the next compile "
+                "tries them again:"
             )
             report += _issues(build)
             return Published(build, generated, report)
-        report.append(f"published {GENERATED} as build {build.id}")
+        report.append(
+            f"published {GENERATED} and "
+            f"{plural(len(files) - 1, 'saved query', 'saved queries')} as build "
+            f"{build.id}"
+        )
         if project.deployment_mode == "PINNED" and project.current_build_id is None:
             project.promote(build.id)
             report.append(
@@ -385,102 +553,191 @@ def publish(
                 "project; from now on people promote"
             )
         return Published(build, generated, report)
-    report.append(f"nothing published: {GENERATED} kept changing")
+    report.append("nothing published: the semantic project's files kept changing")
+    if written:
+        _restore(project, written, report, clock)
     return Published(None, None, report)
+
+
+def _put_back(
+    project: Project, written: list[_Written], attempt: int, report: list[str]
+) -> None:
+    """Create again each file deleted since ``written[attempt]``, before the
+    next attempt reads the files and decides afresh, and take it out of
+    ``written``. One created again meanwhile is left as it is."""
+    for change in [c for c in written[attempt:] if c.etag is None and c.before]:
+        try:
+            project.save_file(change.path, change.before.content or "", None)
+        except FileChanged:
+            report.append(f"{change.path} was created again meanwhile: left as it is")
+        written.remove(change)
 
 
 def _restore(
     project: Project,
-    stored: Any,
-    saved: str | None,
-    build: Build,
+    written: Sequence[_Written],
     report: list[str],
     clock: Clock,
 ) -> None:
-    """Put back what the generated file held before this run saved it, when
-    it still holds what this run saved, and compile that."""
-    current = project.read_file(GENERATED)
-    if current is None or current.etag != saved or saved is None:
+    """Put back what each file this run wrote held before, last written
+    first, when it still holds what this run wrote, and compile that."""
+    before = newest(project)
+    left: set[str] = set()
+    for change in reversed(written):
+        current = project.read_file(change.path)
+        if (current.etag if current is not None else None) != change.etag:
+            left.add(change.path)
+            continue
+        try:
+            if change.before is None:
+                project.delete_file(change.path, change.etag or "")
+            else:
+                project.save_file(
+                    change.path,
+                    change.before.content or "",
+                    change.etag,
+                )
+        except FileChanged:
+            left.add(change.path)
+    if left:
         report.append(
-            f"{GENERATED} changed since this run saved it: left as it is; the "
-            "project keeps serving its last valid build"
+            f"{', '.join(sorted(left))} changed since this run wrote them: left as "
+            "they are; the project keeps serving its last valid build"
         )
+    if left == {change.path for change in written}:
         return
-    try:
-        if stored is None:
-            project.delete_file(GENERATED, saved)
-        else:
-            project.save_file(GENERATED, stored.content, saved)
-    except FileChanged:
-        report.append(f"{GENERATED} changed while it was restored: left as it is")
-        return
-    again = _compiled(project, build.id, report, clock)
+    again = compiled(project, before, clock, report)
+    status = f"; build {again.id} is {again.status}" if again is not None else ""
     report.append(
-        f"{GENERATED} restored to what it held before"
-        + (f"; build {again.id} is {again.status}" if again is not None else "")
+        f"the {'other ' if left else ''}files this run wrote are restored to what "
+        f"they held before{status}"
     )
 
 
-def await_serving(project: Project, build: Build, clock: Clock) -> str | None:
-    """Wait until ``project`` answers from ``build``, at most
-    :data:`SERVING_WAIT_SECONDS`; a report line when it did not."""
+@dataclass(frozen=True)
+class Awaited:
+    """How a wait for a build to be served ended: ``failed``, a report line
+    when it was not served; ``seconds``, how long a newly served build may
+    take to reach a caller (:func:`serving_wait`)."""
+
+    seconds: float
+    failed: str | None = None
+
+
+def _compiled_after(project: Project, served: int, build: Build) -> bool:
+    """Whether the build ``served`` was compiled after ``build``: listed
+    before it among the project's builds, newest first. Such a build
+    compiled the files ``build`` did, unless someone changed them since."""
+    order = [found.id for found in project.builds()]
+    return (
+        served in order
+        and build.id in order
+        and order.index(served) < order.index(build.id)
+    )
+
+
+def await_serving(
+    project: Project, build: Build, clock: Clock, table: str | None = None
+) -> Awaited:
+    """Wait until ``project`` answers from ``build``, or from a build
+    compiled after it, at most :func:`serving_wait` of the session time the
+    gateway advertises. ``table``, a table ``build`` has, is the one table
+    of the catalog each look after the first reads."""
     started = clock.now()
+    try:
+        first = project.serving()
+    except Exception as error:
+        return Awaited(serving_wait(None), f"cannot tell which build answers: {error}")
+    wait = serving_wait(first.session_seconds)
+    served = first.build_id
+    # The builds seen served that were not compiled after ``build``: one
+    # listed later as the newest again compiled the files it did before.
+    before: set[int] = set()
     while True:
         try:
-            if project.serving_build() == build.id:
-                return None
+            if served is not None and served not in before:
+                if served == build.id or _compiled_after(project, served, build):
+                    return Awaited(wait)
+                before.add(served)
         except Exception as error:
-            return f"cannot tell which build answers: {error}"
-        if clock.now() - started >= SERVING_WAIT_SECONDS:
-            return (
-                f"build {build.id} was not answering after "
-                f"{SERVING_WAIT_SECONDS:.0f} s; its metrics were not checked"
+            return Awaited(wait, f"cannot tell which build answers: {error}")
+        if clock.now() - started >= wait:
+            return Awaited(
+                wait,
+                f"build {build.id} was not answering after {wait:.0f} s; its "
+                "metrics were not checked",
             )
         clock.sleep(POLL_SECONDS)
+        try:
+            served = project.serving_build(table)
+        except Exception as error:
+            return Awaited(wait, f"cannot tell which build answers: {error}")
 
 
 def refused_metrics(
-    project: Project, generated: Generated
+    project: Project,
+    generated: Generated,
+    clock: Clock,
+    wait: float = serving_wait(None),
 ) -> tuple[dict[str, str], str | None]:
-    """The generated metrics the served build refuses one query of, with
-    why (:meth:`~auto_ontology.hopsworks.semantic_project.Project.refuses`),
-    and a report line when a probe failed. The checks stop at that probe,
-    since the next one would wait as long, and leave the metrics not yet
-    refused as they are."""
+    """The generated metrics, as ``<dataset>.<metric>``, that Trino's
+    analysis fails on the served build in a query of no row, with why
+    (:meth:`~auto_ontology.hopsworks.semantic_project.Project.refuses`), and
+    a report line for the metrics left unchecked.
+
+    A probe the gateway refuses as written is asked again every
+    :data:`POLL_SECONDS`: the refusal names no build, and a replica still
+    answering from the build before refuses a metric this build adds so. A
+    metric still refused so after ``wait`` seconds stays unchecked. The
+    checks stop at a probe that failed, since the next one would wait as
+    long, and leave the metrics not yet refused as they are."""
     found: dict[str, str] = {}
     names = generated.metric_names()
-    for index, name in enumerate(names):
-        try:
-            why = project.refuses(name)
-        except ProbeFailed as failed:
-            left = len(names) - index
+    asked = list(names)
+    started = clock.now()
+    while True:
+        as_written: dict[str, str] = {}
+        for index, name in enumerate(asked):
+            dataset, _, metric = name.partition(".")
+            try:
+                refusal = project.refuses(probe(dataset, metric))
+            except ProbeFailed as failed:
+                left = len(asked) - index + len(as_written)
+                return found, (
+                    f"the probe of metric {name} failed, so {left} of "
+                    f"{plural(len(names), 'metric')} "
+                    f"{'was' if left == 1 else 'were'} not checked and "
+                    f"{'stays as it is' if left == 1 else 'stay as they are'}: "
+                    f"{failed}"
+                )
+            if refusal is None:
+                continue
+            if refusal.as_written:
+                as_written[name] = refusal.why
+            else:
+                found[name] = refusal.why
+        if not as_written:
+            return found, None
+        if clock.now() - started >= wait:
+            one = len(as_written) == 1
             return found, (
-                f"the probe of metric {name} failed, so {left} of "
-                f"{plural(len(names), 'metric')} "
-                f"{'was' if left == 1 else 'were'} not checked and "
-                f"{'stays as it is' if left == 1 else 'stay as they are'}: {failed}"
+                f"the gateway refused {', '.join(as_written)} as written for "
+                f"{wait:.0f} s, as a replica still on the build "
+                f"before would, so {'it stays' if one else 'they stay'} "
+                f"unchecked: {next(iter(as_written.values()))}"
             )
-        if why is not None:
-            found[name] = why
-    return found, None
+        clock.sleep(POLL_SECONDS)
+        asked = list(as_written)
 
 
 def without_refused(make: Make, refused: Mapping[str, str]) -> Make:
-    """``make`` with the metrics ``refused`` left out, and the measure of a
-    simple one, so that the next publication does not define it again."""
+    """``make`` with the metrics ``refused`` left out, and what reads them,
+    so that the next publication does not define them again."""
 
     def made(names: Reserved, previous: Previous) -> Generated:
         generated = make(names, previous)
         for name, why in refused.items():
-            metric = next((m for m in generated.metrics if m.name == name), None)
-            model = generated.model_of_measure(metric.measure or "") if metric else None
-            reason = f"it does not answer a query: {why}"
-            if metric is not None and model is not None:
-                generated.drop(
-                    f"semantic_model:{model.name}.measure:{metric.measure}", reason
-                )
-            else:
-                generated.drop_metrics({name}, reason)
+            generated.drop_metrics({name}, f"it does not answer a query: {why}")
         return generated
 
     return made
@@ -595,32 +852,20 @@ def find_project(target: Target) -> Any | None:
     return found
 
 
-def _write_once(path: Path, text: str) -> None:
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-
 def ensure_project(target: Target, report: list[str]) -> Project:
     """The system's semantic project, created on first use under
-    ``target.root`` in the dbt format, after its first files are written
-    there, since the root has to exist; recorded in ``system.yaml``. A
-    ``dbt_project.yml`` missing from it is written again: without it the
-    parser reads every YAML file under the root. Raises
-    :class:`ProjectConflict` as :func:`find_project` does, and for an
-    adopted project that does not exist or whose generated file another
-    system wrote."""
+    ``target.root``, whose directory is made first since the root has to
+    exist; recorded in ``system.yaml``. Raises :class:`ProjectConflict` as
+    :func:`find_project` does, and for an adopted project that does not
+    exist or whose generated file another system wrote."""
     found = find_project(target)
     if target.adopted:
         return _adopted(target, found)
     created = found is None
     if found is None:
-        _write_once(
-            target.directory / DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name)
-        )
-        _write_once(target.directory / TIME_SPINE, TIME_SPINE_YML)
+        target.directory.mkdir(parents=True, exist_ok=True)
         found = target.semantic_layer.create_project(
-            target.name, target.root, format="DBT", deployment_mode=target.mode
+            target.name, target.root, deployment_mode=target.mode
         )
         report.append(
             f"created semantic project {target.name} ({target.mode}) at {target.root}"
@@ -629,9 +874,6 @@ def ensure_project(target: Target, report: list[str]) -> Project:
     target.record.record_semantic_project(
         project.id, project.name, target.root, created
     )
-    if not created and DBT_PROJECT not in {f.path for f in project.list_files()}:
-        project.save_file(DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name), None)
-        report.append(f"{DBT_PROJECT} was missing and is written again")
     return project
 
 
@@ -656,23 +898,24 @@ def _refuse_foreign(project: Project, stored: Any, system: str) -> None:
         )
 
 
-def _event_times(target: Target, schema: Schema) -> dict[str, str | None]:
-    times: dict[str, str | None] = {}
+def _event_times(target: Target, schema: Schema) -> dict[Key, str | None]:
+    times: dict[Key, str | None] = {}
     for table in schema.tables:
         try:
             info = target.feature_store.feature_group(table.name, table.version)
         except Exception:
-            logger.exception("Cannot read feature group %s", table.name)
+            logger.exception(
+                "Cannot read feature group %s version %s", table.name, table.version
+            )
             info = None
-        times[table.name] = info.event_time if info is not None else None
+        times[table.key] = info.event_time if info is not None else None
     return times
 
 
-def _carried(
-    questions: Sequence[Suggestion], generated: Generated
-) -> list[dict[str, Any]]:
-    metrics = set(generated.metric_names())
-    return [saved_query(q) for q in questions if set(q.metrics) <= metrics]
+def _table_of(generated: Generated | None) -> str | None:
+    """A dataset of ``generated``, which a look at the served build reads
+    alone."""
+    return generated.datasets[0].name if generated and generated.datasets else None
 
 
 def publish_system(
@@ -704,7 +947,7 @@ def publish_system(
     schema = read_schema(database_name)
     times = _event_times(target, schema)
     schema = Schema(
-        tuple(replace(t, event_time=times.get(t.name)) for t in schema.tables),
+        tuple(replace(t, event_time=times.get(t.key)) for t in schema.tables),
         schema.joins,
     )
     header = HEADER.format(system=target.system)
@@ -713,33 +956,50 @@ def publish_system(
 
     def make_with(saved: Sequence[Suggestion]) -> Make:
         def made(names: Reserved, previous: Previous) -> Generated:
-            generated = generate(
-                schema, reserved_names=names, previous=previous, ask=ask, header=header
+            return generate(
+                schema,
+                reserved_names=names,
+                previous=previous,
+                ask=ask,
+                saved_queries=saved,
+                header=header,
+                system=target.system,
             )
-            generated.saved_queries = _carried(saved, generated)
-            return generated
 
         return made
 
     def ended(state: str, *more: str) -> Publication:
         return Publication(state, project, [*report, *more])
 
+    def published_with(make: Make) -> Published:
+        return publish(project, make, clock, system=target.system, owner=owner)
+
     make = make_with(questions)
-    published = publish(project, make, clock, owner=owner)
+    published = published_with(make)
     report += published.report
     if not published.valid or published.build is None:
         return ended(PUBLICATION_FAILED)
-    if project.current_build_id != published.build.id:
+    if (
+        project.deployment_mode == "PINNED"
+        and project.current_build_id != published.build.id
+    ):
         return ended(
             PUBLISHED,
             f"build {published.build.id} is not served until a person promotes it; "
             "its metrics are checked once it is",
         )
-    waited = await_serving(project, published.build, clock)
-    if waited is not None:
-        return ended(PUBLICATION_FAILED, waited)
+
+    def served(made: Published) -> Awaited:
+        assert made.build is not None
+        return await_serving(project, made.build, clock, _table_of(made.generated))
+
+    waited = served(published)
+    if waited.failed is not None:
+        return ended(PUBLICATION_FAILED, waited.failed)
     assert published.generated is not None
-    refused, unchecked = refused_metrics(project, published.generated)
+    refused, unchecked = refused_metrics(
+        project, published.generated, clock, waited.seconds
+    )
     if unchecked is not None:
         report.append(unchecked)
     if refused:
@@ -747,31 +1007,31 @@ def publish_system(
             f"metric {name} does not answer: {why}" for name, why in refused.items()
         ]
         make = without_refused(make, refused)
-        again = publish(project, make, clock, owner=owner)
+        again = published_with(make)
         report += again.report
         if not again.valid or again.build is None:
             return ended(PUBLICATION_FAILED)
         published = again
-        waited = await_serving(project, again.build, clock)
-        if waited is not None:
-            return ended(PUBLICATION_FAILED, waited)
+        waited = served(again)
+        if waited.failed is not None:
+            return ended(PUBLICATION_FAILED, waited.failed)
     if suggester is None:
         return ended(PUBLISHED)
-    outcome = suggester.run(project.sdk, database_name)
+    outcome = suggester.run(project, database_name, published.generated.reported_by())
     report += outcome.report
-    if [saved_query(q) for q in outcome.published] == [
-        saved_query(q) for q in questions
-    ]:
+    carried = outcome.carried()
+    if carried == list(questions):
         return ended(PUBLISHED)
-    final = without_refused(make_with(outcome.published), refused)
-    last = publish(project, final, clock, owner=owner)
+    last = published_with(without_refused(make_with(carried), refused))
     report += last.report
     if not last.valid or last.build is None:
         return ended(PUBLICATION_FAILED)
-    report.append(f"published again with {len(outcome.published)} saved queries")
-    waited = await_serving(project, last.build, clock)
-    if waited is not None:
-        return ended(PUBLICATION_FAILED, waited)
+    report.append(
+        f"published again with {plural(len(carried), 'saved query', 'saved queries')}"
+    )
+    waited = served(last)
+    if waited.failed is not None:
+        return ended(PUBLICATION_FAILED, waited.failed)
     return ended(PUBLISHED)
 
 
@@ -827,10 +1087,10 @@ def mirror_served(project: Project) -> bool:
     from auto_ontology.hopsworks.semantic_mirror import mirror
 
     try:
-        before = semantic_mirror_state()["digest"]
+        before = semantic_mirror_state()
         for line in mirror(project):
             logger.info("Semantic layer: %s", line)
-        return semantic_mirror_state()["digest"] != before
+        return semantic_mirror_state() != before
     except Exception:
         logger.exception("Could not mirror the served build")
         return False

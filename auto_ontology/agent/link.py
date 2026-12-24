@@ -19,6 +19,11 @@ owner's home, which no other member reads:
               the same way.
 
 Without the key file the app accepts no agent signature.
+
+A question the agent asks for a member also carries the session the
+member's chat page had the app keep their token under, in
+:data:`SESSION_HEADER` (:mod:`auto_ontology.server.agent_chat.turns`): the
+app takes a signed request only with a live session of the member it names.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ _SUFFIX = ".json"
 USER_HEADER = "x-ontology-agent-user"
 TIME_HEADER = "x-ontology-agent-time"
 SIGNATURE_HEADER = "x-ontology-agent-signature"
+SESSION_HEADER = "x-ontology-agent-session"
 #: Signed with the member and the time, so that no signature the app proxy
 #: made for a browser is one of the agent's, whatever the keys.
 _CONTEXT = "ontology-agent-v1"

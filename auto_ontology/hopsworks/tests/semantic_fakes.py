@@ -4,34 +4,22 @@
 
 """Shared fakes of the semantic layer side (plan D48): the wwi example's
 schema as the ontology holds it after compile, a strong model that proposes
-the wwi measures, and a semantic project of the ``hopsworks`` client.
-
-:class:`FakeSemanticProject` stores definition files with sha256 ETags,
-answers a validation and a compile with what its ``check`` makes of the
-files, keeps builds, serves the newest valid build in ``FOLLOW`` and the
-promoted one in ``PINNED``, and gives each valid build an artifact.
-
-Its gateway (``list_metrics``, ``group_bys``, ``sql``, ``query`` and
-``execute``) reads the served build's dbt files with :class:`FakeCatalog`, a
-small model of the layer's names: a semantic model's dimensions under its
-primary entity, and those of the models its foreign entities reach, one hop
-or two; ``metric_time`` for a measure with an agg time dimension; for a
-ratio or derived metric what all its inputs share. It refuses a request that
-names something the served build lacks, as the gateway does, and answers
-rows from ``rows``. Whether the semantic layer accepts a definition and what
-it plans is the business of the loadtests.
+the wwi metrics, and a semantic project of the ``hopsworks`` client whose
+gateway answers MetricFlow SQL over the served ``knowledge:`` YAML
+(:class:`FakeSemanticProject`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import sqlglot
+import sqlglot.expressions as exp
 import yaml
 
 from auto_ontology.hopsworks import semantic_generate as g
@@ -182,7 +170,7 @@ def measure(name: str, agg: str, expr: str, label: str = "") -> g.ProposedMeasur
 
 def wwi_model() -> FakeModel:
     """What the strong model proposes for wwi: revenue and units on the
-    order lines, and revenue per order across them."""
+    order lines, and their average unit price."""
     return FakeModel(
         tables={
             "sales_order_lines": g.TableProposal(
@@ -197,12 +185,12 @@ def wwi_model() -> FakeModel:
         metrics=g.MetricProposals(
             metrics=[
                 g.ProposedMetric(
-                    name="revenue_per_order",
-                    label="Revenue per order",
-                    description="Revenue over orders, the basket size.",
+                    name="average_unit_price",
+                    label="Average unit price",
+                    description="Revenue over units sold.",
                     kind="ratio",
-                    numerator="revenue",
-                    denominator="order_count",
+                    numerator="sales_order_lines.revenue",
+                    denominator="sales_order_lines.units",
                     expr=None,
                     metrics=[],
                 )
@@ -297,6 +285,11 @@ def engine_failure(message: str) -> FakeSemanticLayerError:
     )
 
 
+def refused_query(message: str) -> FakeSemanticLayerError:
+    """The gateway's answer to a statement it refuses as written."""
+    return FakeSemanticLayerError(400, message, "SEMANTIC_LAYER_INVALID_QUERY")
+
+
 class FakeBuildException(Exception):
     """The client's ``SemanticBuildException``: an INVALID or FAILED build."""
 
@@ -338,6 +331,17 @@ class FakeFile:
 class FakeServing:
     build_id: int | None
     stale: bool = False
+    session_seconds: int | None = None
+
+
+@dataclass
+class FakeQueryResult:
+    rows: Any = None
+    sql: str | None = None
+    build_id: int | None = None
+    stale: bool | None = None
+    truncated: bool | None = None
+    cache: str | None = None
 
 
 def etag_of(content: str) -> str:
@@ -352,10 +356,44 @@ def no_issues(files: Mapping[str, str]) -> list[FakeIssue]:
     return []
 
 
+def feature_groups(schema: g.Schema) -> dict[str, dict[str, Any]]:
+    """The feature groups of ``schema`` as the fake layer reads them, by
+    name: ``id``, the one :func:`build_graph` gives, and ``columns``, each
+    feature's type."""
+    return {
+        table.name: {
+            "id": position,
+            "columns": {c.name: c.data_type for c in table.columns},
+        }
+        for position, table in enumerate(schema.tables, start=1)
+    }
+
+
+#: The gateway calls a member token may be sent with, which ``calls``
+#: records with the token they were sent with.
+GATEWAY = frozenset({"catalog", "sql", "query", "execute"})
+
+
 class FakeSemanticProject:
-    """A semantic project, with the calls of HWORKS-3965 (``validate`` with
-    files, the file calls, ``get_artifact``, ``execute``) unless ``legacy``,
-    which leaves them out as a client from before them does."""
+    """A semantic project of the ``hopsworks`` client.
+
+    It stores definition files with sha256 ETags, answers a validation and a
+    compile with what its ``check`` makes of the files, keeps builds, serves
+    the newest valid build in ``FOLLOW`` and the promoted one in ``PINNED``,
+    and gives each valid build an artifact of format 3: the files as
+    fragments and the feature group each dataset reads.
+
+    Its gateway reads the served build's ``knowledge:`` YAML over
+    ``feature_groups`` (:func:`feature_groups`) with :class:`FakeCatalog`:
+    ``catalog`` lists its datasets and fields, ``sql`` compiles a MetricFlow
+    SQL statement after checking each table, metric and field it names, and
+    ``query`` and ``execute`` run it, answering rows from ``rows``. A call
+    with ``as_member`` is refused with 401 unless the token is one of
+    ``tokens`` (any, when ``tokens`` is ``None``); every gateway call is in
+    ``calls`` with the token it was sent with, ``None`` for the process's
+    login. Whether the semantic layer accepts a definition and what it
+    compiles is the business of the compiler's tests and the loadtests.
+    """
 
     def __init__(
         self,
@@ -364,8 +402,7 @@ class FakeSemanticProject:
         check: Check = no_issues,
         mode: str = "FOLLOW",
         files: Mapping[str, str] | None = None,
-        relations: Mapping[str, Mapping[str, Any]] | None = None,
-        legacy: bool = False,
+        groups: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.id = 7
         self.project_id = 119
@@ -374,38 +411,49 @@ class FakeSemanticProject:
         self.deployment_mode = mode
         self.check = check
         self.files: dict[str, str] = dict(files or {})
-        self.relations = dict(relations or {})
+        self.feature_groups = dict(groups or feature_groups(wwi_schema()))
         self.builds: list[FakeBuild] = []
         self.artifacts: dict[int, dict[str, Any]] = {}
+        self.served: dict[int, dict[str, str]] = {}
         self.current_build_id: int | None = None
         self.calls: list[tuple[Any, ...]] = []
+        #: The member tokens the gateway accepts; ``None`` accepts any.
+        self.tokens: set[str] | None = None
         #: Hooks a test sets to change what the next call sees.
         self.before_save: Callable[[str], None] | None = None
         self.before_compile: Callable[[], None] | None = None
         self.compile_error: Exception | None = None
-        #: Trino's message for a query of each metric it fails.
+        #: Trino's message for a query of each metric it fails, by
+        #: ``<table>.<metric>``.
         self.failing_metrics: dict[str, str] = {}
-        #: What every ``query`` raises, as a gateway that does not answer.
+        #: ``statement -> Trino's message``, of one it fails as written.
+        self.engine: Callable[[str], str | None] = lambda statement: None
+        #: What every ``query`` and ``execute`` raises, as a gateway that
+        #: does not answer.
         self.unanswered: Exception | None = None
+        #: Looks at the served build that still see the one before it.
         self.served_after: int = 0
-        #: ``request -> rows`` of a query, the request as ``execute`` takes it.
-        self.rows: Callable[[Mapping[str, Any]], list[dict[str, Any]]] = _one_row
+        #: How long the gateway says it keeps a caller's view of the project.
+        self.session_seconds: int | None = None
+        #: The build the gateway serves the caller of a token, ``None`` the
+        #: process's login, when not the current one: it keeps each caller's
+        #: view of the project for up to a minute.
+        self.sessions: dict[str | None, int] = {}
+        #: ``statement -> rows`` of a query.
+        self.rows: Callable[[str], list[dict[str, Any]]] = one_row
         #: Refusals of the next ``sql`` calls, one message each, oldest first.
         self.sql_refusals: list[str] = []
-        #: What ``execute`` says of a run beyond its rows.
-        self.answered: dict[str, Any] = {"cache": "miss", "served_from": None}
+        #: What ``execute`` says of a run beyond its rows: ``cache``, and
+        #: ``truncated`` when the row cap cut them.
+        self.answered: dict[str, Any] = {"cache": "miss"}
+        #: The rows ``query_history`` gives.
+        self.history: list[dict[str, Any]] = []
+        #: Whether a compile of the files a kept build compiled reuses that
+        #: build, as the control plane does by fingerprint: it is then
+        #: listed newest under its old id.
+        self.reuses = False
+        self._compiled: dict[int, dict[str, str]] = {}
         self._next_build = 100
-        if legacy:
-            for call in (
-                "validate",
-                "list_files",
-                "read_file",
-                "save_file",
-                "delete_file",
-                "get_artifact",
-                "execute",
-            ):
-                setattr(self, call, None)
 
     # -- files --------------------------------------------------------------
 
@@ -481,6 +529,17 @@ class FakeSemanticProject:
         return build
 
     def _build(self) -> FakeBuild:
+        if self.reuses:
+            same = next(
+                (b for b in self.builds if self._compiled.get(b.id) == self.files),
+                None,
+            )
+            if same is not None:
+                self.builds.remove(same)
+                self.builds.append(same)
+                if same.status == "VALID" and self.deployment_mode == "FOLLOW":
+                    self.current_build_id = same.id
+                return same
         issues = self.check(self.files)
         errors = sum(issue.level == "ERROR" for issue in issues)
         build = FakeBuild(
@@ -488,16 +547,18 @@ class FakeSemanticProject:
         )
         self._next_build += 1
         self.builds.append(build)
+        self._compiled[build.id] = dict(self.files)
         if build.status == "VALID":
+            files = dict(self.files)
+            self.served[build.id] = files
+            catalog = FakeCatalog(files, self.feature_groups)
             self.artifacts[build.id] = {
-                "formatVersion": 2,
-                "format": "DBT",
-                "files": [
-                    {"path": path, "content": text}
-                    for path, text in sorted(self.files.items())
-                ],
-                "relations": dict(self.relations),
-                "timeSpines": {},
+                "formatVersion": 3,
+                "fragments": {
+                    f"{path}.json": json.dumps(knowledge)
+                    for path, knowledge in catalog.knowledge.items()
+                },
+                "relations": catalog.relations(),
                 "issues": [],
             }
             if self.deployment_mode == "FOLLOW":
@@ -526,70 +587,134 @@ class FakeSemanticProject:
             raise FakeSemanticLayerError(404, f"no artifact of build {found}")
         return self.artifacts[found]
 
+    def query_history(self, limit: int = 100, **_: Any) -> list[dict[str, Any]]:
+        self.calls.append(("query_history", limit))
+        return list(self.history[:limit])
+
     # -- the gateway --------------------------------------------------------
 
     def serving(self) -> FakeServing:
         self.calls.append(("serving",))
+        return FakeServing(self._looked_at(None), session_seconds=self.session_seconds)
+
+    def _session(self, as_member: str | None) -> int | None:
+        return self.sessions.get(as_member, self.current_build_id)
+
+    def _looked_at(self, as_member: str | None) -> int | None:
         if self.served_after > 0:
             self.served_after -= 1
             older = [b.id for b in self.builds if b.status == "VALID"][:-1]
-            return FakeServing(older[-1] if older else None)
-        return FakeServing(self.current_build_id)
+            return older[-1] if older else None
+        return self._session(as_member)
 
-    def query(self, **request: Any) -> list[dict[str, Any]]:
-        self.calls.append(("query", request))
+    def fake_catalog(self, build: int | None = None) -> FakeCatalog:
+        """The catalog of ``build``, or of the current one. Raises 409, as
+        the gateway does, while no build is served."""
+        files = self.served.get(build or self.current_build_id or -1)
+        if files is None:
+            raise FakeSemanticLayerError(
+                409, "no valid build", "SEMANTIC_LAYER_NO_VALID_BUILD"
+            )
+        return FakeCatalog(files, self.feature_groups)
+
+    def _gateway(self, call: str, as_member: str | None, *more: Any) -> None:
+        self.calls.append((call, as_member, *more))
+        if as_member is not None and self.tokens is not None:
+            if as_member not in self.tokens:
+                raise FakeSemanticLayerError(401, "the member token is refused")
+
+    def catalog(
+        self, table: str | None = None, as_member: str | None = None
+    ) -> dict[str, Any]:
+        self._gateway("catalog", as_member, *([table] if table else []))
+        build = self._looked_at(as_member)
+        answer = self.fake_catalog(build).answer()
+        answer.update(buildId=build, stale=False)
+        if table is not None:
+            answer["tables"] = [t for t in answer["tables"] if t["name"] == table]
+            if not answer["tables"]:
+                raise FakeSemanticLayerError(
+                    404, f"no table '{table}'", "SEMANTIC_LAYER_NOT_FOUND"
+                )
+        return answer
+
+    def sql(
+        self,
+        sql: str | None = None,
+        *,
+        saved_query: str | None = None,
+        as_member: str | None = None,
+    ) -> str:
+        self._gateway("sql", as_member, sql or saved_query)
+        if self.sql_refusals:
+            raise refused_query(self.sql_refusals.pop(0))
+        statement = self._statement(sql, saved_query)
+        refused = self.fake_catalog(self._session(as_member)).refuses(statement)
+        if refused is not None:
+            raise refused_query(refused)
+        return compiled(statement)
+
+    def _statement(self, sql: str | None, saved_query: str | None) -> str:
+        if saved_query is None:
+            return str(sql)
+        files = self.served.get(self.current_build_id or -1) or {}
+        text = files.get(f"models/saved/{saved_query}.sql")
+        if text is None:
+            raise refused_query(f"no saved query {saved_query}")
+        return text.split("}}", 1)[1].strip()
+
+    def _run(
+        self, call: str, sql: str | None, saved_query: str | None, as_member: str | None
+    ) -> tuple[str, list[dict[str, Any]]]:
+        self._gateway(call, as_member, sql or saved_query)
         if self.unanswered is not None:
             raise self.unanswered
-        for metric in request.get("metrics") or ():
+        statement = self._statement(sql, saved_query)
+        catalog = self.fake_catalog(self._session(as_member))
+        refused = catalog.refuses(statement)
+        if refused is not None:
+            raise refused_query(refused)
+        for metric in catalog.metrics_read(statement):
             if metric in self.failing_metrics:
                 raise engine_failure(self.failing_metrics[metric])
-        return [{metric: 1 for metric in request.get("metrics") or ()}]
+        failed = self.engine(statement)
+        if failed is not None:
+            raise engine_failure(failed)
+        return statement, self.rows(statement)
 
-    def served_files(self) -> dict[str, str]:
-        """The files of the build the gateway serves. Raises 409, as the
-        gateway does, while no build is served."""
-        artifact = self.artifacts.get(self.current_build_id or -1)
-        if artifact is None:
-            raise FakeSemanticLayerError(409, "SEMANTIC_LAYER_NO_VALID_BUILD")
-        return {f["path"]: f["content"] for f in artifact["files"]}
+    def query(
+        self,
+        sql: str | None = None,
+        *,
+        saved_query: str | None = None,
+        cache: bool = True,
+        dataframe_type: str = "default",
+        as_member: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._run("query", sql, saved_query, as_member)[1]
 
-    def catalog(self) -> FakeCatalog:
-        return FakeCatalog(self.served_files())
-
-    def list_metrics(self) -> list[FakeMetric]:
-        self.calls.append(("list_metrics",))
-        return self.catalog().metrics()
-
-    def group_bys(self, metrics: list[str] | None = None) -> list[FakeGroupBy]:
-        self.calls.append(("group_bys", list(metrics or ())))
-        return self.catalog().group_bys(metrics)
-
-    def sql(self, **request: Any) -> str:
-        self.calls.append(("sql", request))
-        if self.sql_refusals:
-            raise FakeSemanticLayerError(400, self.sql_refusals.pop(0))
-        refused = self.catalog().refuses(request)
-        if refused is not None:
-            raise FakeSemanticLayerError(400, refused)
-        return plan_text(request)
-
-    def execute(self, **request: Any) -> FakeQueryResult:
-        self.calls.append(("execute", request))
-        refused = self.catalog().refuses(request)
-        if refused is not None:
-            raise FakeSemanticLayerError(400, refused)
-        for metric in request.get("metrics") or ():
-            if metric in self.failing_metrics:
-                raise engine_failure(self.failing_metrics[metric])
-        wanted = {k: v for k, v in request.items() if k != "dataframe_type"}
+    def execute(
+        self,
+        sql: str | None = None,
+        *,
+        saved_query: str | None = None,
+        cache: bool = True,
+        dataframe_type: str = "default",
+        as_member: str | None = None,
+    ) -> FakeQueryResult:
+        statement, rows = self._run("execute", sql, saved_query, as_member)
+        said = {"truncated": False, **self.answered}
         return FakeQueryResult(
-            rows=self.rows(wanted),
-            sql=plan_text(wanted),
-            build_id=self.current_build_id,
+            rows=rows,
+            sql=compiled(statement),
+            build_id=self._session(as_member),
             stale=False,
-            truncated=False,
-            **self.answered,
+            **said,
         )
+
+    def gateway_calls(self) -> list[tuple[Any, ...]]:
+        """The gateway calls made, each ``(call, token, ...)``."""
+        return [call for call in self.calls if call[0] in GATEWAY]
 
     def serve(self, files: Mapping[str, str]) -> int:
         """Store ``files`` and compile them; the build's id, served in
@@ -604,258 +729,197 @@ def parsed(text: str) -> dict[str, Any]:
     return yaml.safe_load(text) or {}
 
 
-def plan_text(request: Mapping[str, Any]) -> str:
-    """The SQL the fake gateway plans: the request it was given, readable
-    back by a test."""
-    shown = {k: v for k, v in sorted(request.items()) if v not in (None, [], {})}
-    return f"SELECT /* fake plan */ {json.dumps(shown, sort_keys=True, default=str)}"
+def compiled(statement: str) -> str:
+    """The SQL the fake gateway compiles ``statement`` to: the statement,
+    marked, readable back by a test."""
+    return f"/* compiled */ {statement}"
 
 
-def _one_row(request: Mapping[str, Any]) -> list[dict[str, Any]]:
-    names = [*(request.get("group_by") or ()), *(request.get("metrics") or ())]
-    return [{name: 1 for name in names}]
+def one_row(statement: str) -> list[dict[str, Any]]:
+    """One row of a statement: each column it selects, 1."""
+    tree = sqlglot.parse_one(statement, read="trino")
+    return [{column: 1 for column in tree.named_selects}]
 
 
 # ---------------------------------------------------------------------------
-# The gateway's view of a dbt project
+# The gateway's view of a semantic project
 # ---------------------------------------------------------------------------
 
 #: The fixture of the generated wwi project the chat tests serve.
 WWI_GENERATED = Path(__file__).with_name("fixtures") / "wwi_generated.yml"
-_TIME_GRAINS = ("day", "week", "month", "quarter", "year")
-_TEMPLATE_NAME = re.compile(r"(?:Dimension|TimeDimension|Entity)\(\s*'([^']+)'")
 
 
 def wwi_generated() -> str:
     return WWI_GENERATED.read_text(encoding="utf-8")
 
 
-@dataclass
-class FakeMetric:
-    name: str
-    label: str | None = None
-    description: str | None = None
-    type: str | None = None
+def _is_aggregate(expr: str) -> bool:
+    try:
+        tree = sqlglot.parse_one(expr, read="trino")
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return False
+    return tree.find(exp.AggFunc) is not None
 
 
-@dataclass
-class FakeGroupBy:
-    name: str
-    type: str
-    label: str | None = None
-    description: str | None = None
-    queryable_granularities: list[str] = field(default_factory=list)
-
-
-@dataclass
-class FakeQueryResult:
-    rows: Any = None
-    sql: str | None = None
-    build_id: int | None = None
-    stale: bool | None = None
-    truncated: bool | None = None
-    cache: str | None = None
-    served_from: str | None = None
+def _window_orders(expr: str) -> list[str]:
+    """What the windows of ``expr`` over a query's groups order by, as the
+    compiler writes it; one an aggregate reads is over the table's rows."""
+    return [
+        ordered.this.sql(dialect="trino", identify=True)
+        for window in sqlglot.parse_one(expr, read="trino").find_all(exp.Window)
+        if window.args.get("order") and window.find_ancestor(exp.AggFunc) is None
+        for ordered in window.args["order"].expressions
+    ]
 
 
 class FakeCatalog:
-    """The names a build of ``files``, dbt YAML under ``models/``, offers."""
+    """What a build of ``files``, ``knowledge:`` YAML over the feature groups
+    ``groups``, serves: each dataset's columns, from its feature group,
+    calculations and relationships."""
 
-    def __init__(self, files: Mapping[str, str]) -> None:
-        self.models: dict[str, Mapping[str, Any]] = {}
-        self.metric_defs: dict[str, Mapping[str, Any]] = {}
+    def __init__(
+        self, files: Mapping[str, str], groups: Mapping[str, Mapping[str, Any]]
+    ) -> None:
+        self.knowledge: dict[str, Any] = {}
+        self.datasets: dict[str, dict[str, Any]] = {}
+        self.groups = groups
         for path, text in sorted(files.items()):
-            if not path.startswith("models/"):
+            if not path.endswith((".yml", ".yaml")):
                 continue
-            for document in yaml.safe_load_all(text):
-                if not isinstance(document, Mapping):
-                    continue
-                for model in document.get("semantic_models") or ():
-                    self.models[str(model["name"])] = model
-                for metric in document.get("metrics") or ():
-                    self.metric_defs[str(metric["name"])] = metric
-        self.measures = {
-            str(measure["name"]): (name, measure)
-            for name, model in self.models.items()
-            for measure in model.get("measures") or ()
-        }
-
-    def metrics(self) -> list[FakeMetric]:
-        return [
-            FakeMetric(
-                name,
-                metric.get("label"),
-                metric.get("description"),
-                str(metric.get("type") or "simple").upper(),
+            document = yaml.safe_load(text) or {}
+            knowledge = (
+                document.get("knowledge") if isinstance(document, Mapping) else None
             )
-            for name, metric in self.metric_defs.items()
-        ]
+            if not isinstance(knowledge, Mapping):
+                continue
+            self.knowledge[path] = knowledge
+            for dataset in knowledge.get("datasets") or ():
+                found = self.datasets.setdefault(
+                    str(dataset["name"]),
+                    {"group": None, "calculations": [], "relationships": []},
+                )
+                hopsworks = (dataset.get("meta") or {}).get("hopsworks") or {}
+                source = str(dataset.get("source") or "")
+                group = hopsworks.get("feature_group") or (
+                    source.removeprefix("ref('").removesuffix("')") if source else None
+                )
+                if group:
+                    found["group"] = group
+                found["calculations"] += list(dataset.get("calculations") or ())
+                found["relationships"] += list(dataset.get("relationships") or ())
 
-    # -- models -------------------------------------------------------------
+    def columns(self, dataset: str) -> dict[str, str]:
+        group = self.datasets.get(dataset, {}).get("group")
+        return dict((self.groups.get(group) or {}).get("columns") or {})
 
-    @staticmethod
-    def _entities(model: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-        return list(model.get("entities") or ())
-
-    def _primary(self, model: Mapping[str, Any]) -> str | None:
-        for entity in self._entities(model):
-            if entity.get("type") == "primary":
-                return str(entity["name"])
-        found = model.get("primary_entity")
-        return str(found) if found else None
-
-    def _owner(self, entity: str) -> Mapping[str, Any] | None:
-        for model in self.models.values():
-            if any(
-                e.get("name") == entity and e.get("type") in ("primary", "unique")
-                for e in self._entities(model)
-            ):
-                return model
-        return None
-
-    @staticmethod
-    def _dimension(prefix: str, dimension: Mapping[str, Any]) -> FakeGroupBy:
-        time = dimension.get("type") == "time"
-        return FakeGroupBy(
-            f"{prefix}__{dimension['name']}",
-            "TIME" if time else "CATEGORICAL",
-            dimension.get("label"),
-            dimension.get("description"),
-            list(_TIME_GRAINS) if time else [],
+    def _type_of(self, dataset: str, expr: str) -> str | None:
+        """The type of a calculation that is one column of ``dataset``, or of
+        a dataset one of its relationships reaches; ``None`` for any other,
+        which MetricFlow may infer and this does not."""
+        step, dot, column = expr.partition(".")
+        if not dot:
+            return self.columns(dataset).get(expr)
+        target = next(
+            (
+                str(r["target"])
+                for r in self.datasets[dataset]["relationships"]
+                if r["name"] == step
+            ),
+            "",
         )
+        return self.columns(target).get(column)
 
-    def _reached(self, model: Mapping[str, Any]) -> list[FakeGroupBy]:
-        found: list[FakeGroupBy] = []
-        primary = self._primary(model)
-        if primary is not None:
-            found += [
-                self._dimension(primary, d) for d in model.get("dimensions") or ()
-            ]
-        for entity in self._entities(model):
-            found.append(FakeGroupBy(str(entity["name"]), "ENTITY"))
-            if entity.get("type") != "foreign":
-                continue
-            target = self._owner(str(entity["name"]))
-            if target is None:
-                continue
-            found += [
-                self._dimension(str(entity["name"]), d)
-                for d in target.get("dimensions") or ()
-            ]
-            for second in self._entities(target):
-                if second.get("type") != "foreign":
-                    continue
-                path = f"{entity['name']}__{second['name']}"
-                found.append(FakeGroupBy(path, "ENTITY"))
-                further = self._owner(str(second["name"]))
-                if further is not None:
-                    found += [
-                        self._dimension(path, d)
-                        for d in further.get("dimensions") or ()
-                    ]
+    def relations(self) -> dict[str, dict[str, Any]]:
+        """Each dataset's feature group as an artifact names it."""
+        found = {}
+        for name, dataset in self.datasets.items():
+            group = self.groups.get(dataset["group"] or "")
+            if group is not None:
+                found[name] = {
+                    "catalog": "delta",
+                    "schema": "ontmount_featurestore",
+                    "table": f"{dataset['group']}_1",
+                    "featureGroupId": group["id"],
+                    "columns": dict(group["columns"]),
+                }
         return found
 
-    # -- metrics ------------------------------------------------------------
+    def answer(self) -> dict[str, Any]:
+        """The gateway's ``catalog`` answer."""
+        tables = []
+        for name, dataset in self.datasets.items():
+            columns = self.columns(name)
+            fields: list[dict[str, Any]] = [
+                {"name": column, "kind": "column", "datatype": datatype}
+                for column, datatype in columns.items()
+            ]
+            for calculation in dataset["calculations"]:
+                expr = str(calculation.get("expr") or "")
+                aggregate = _is_aggregate(expr)
+                found: dict[str, Any] = {
+                    "name": calculation["name"],
+                    "kind": "metric" if aggregate else "calculation",
+                    "expr": expr,
+                }
+                datatype = None if aggregate else self._type_of(name, expr)
+                if datatype is not None:
+                    found["datatype"] = datatype
+                for key in ("label", "description"):
+                    if calculation.get(key):
+                        found[key] = calculation[key]
+                if ordered := _window_orders(expr):
+                    found["groupBy"] = ordered
+                fields.append(found)
+            fields += [
+                {
+                    "name": relationship["name"],
+                    "kind": "relationship",
+                    "target": relationship["target"],
+                }
+                for relationship in dataset["relationships"]
+            ]
+            tables.append({"name": name, "type": "dataset", "fields": fields})
+        return {"tables": tables}
 
-    def _measure_models(self, metric: str, seen: frozenset[str] = frozenset()) -> list:
-        """``(model, has time)`` of each measure ``metric`` reads."""
-        definition = self.metric_defs.get(metric)
-        if definition is None or metric in seen:
-            return []
-        params = definition.get("type_params") or {}
-        found = []
-        if params.get("measure"):
-            model_name, measure = self.measures[str(params["measure"])]
-            model = self.models[model_name]
-            timed = measure.get("agg_time_dimension") or (
-                model.get("defaults") or {}
-            ).get("agg_time_dimension")
-            found.append((model, bool(timed)))
-        aggregation = params.get("metric_aggregation_params") or {}
-        if aggregation.get("semantic_model"):
-            model = self.models[str(aggregation["semantic_model"])]
-            timed = aggregation.get("agg_time_dimension") or (
-                model.get("defaults") or {}
-            ).get("agg_time_dimension")
-            found.append((model, bool(timed)))
-        inputs = [params.get("numerator"), params.get("denominator")]
-        inputs += [
-            m.get("name") if isinstance(m, Mapping) else m
-            for m in params.get("metrics") or ()
-        ]
-        for name in inputs:
-            if name:
-                found += self._measure_models(str(name), seen | {metric})
-        return found
+    def _catalog(self) -> Any:
+        from auto_ontology.hopsworks.semantic_project import Catalog
 
-    def group_bys(self, metrics: list[str] | None) -> list[FakeGroupBy]:
-        if not metrics:
-            union: dict[str, FakeGroupBy] = {}
-            for model in self.models.values():
-                for group_by in self._reached(model):
-                    union.setdefault(group_by.name, group_by)
-            return list(union.values())
-        shared: dict[str, FakeGroupBy] | None = None
-        for metric in metrics:
-            if metric not in self.metric_defs:
-                raise FakeSemanticLayerError(400, f"unknown metric '{metric}'")
-            own: dict[str, FakeGroupBy] = {}
-            sources = self._measure_models(metric)
-            for position, (model, _) in enumerate(sources):
-                reached = {g.name: g for g in self._reached(model)}
-                own = (
-                    reached
-                    if position == 0
-                    else {k: v for k, v in own.items() if k in reached}
-                )
-            if sources and all(timed for _, timed in sources):
-                own["metric_time"] = FakeGroupBy(
-                    "metric_time", "TIME", None, None, list(_TIME_GRAINS)
-                )
-            shared = (
-                own if shared is None else {k: v for k, v in shared.items() if k in own}
-            )
-        return list((shared or {}).values())
+        return Catalog.read(self.answer())
 
-    def refuses(self, request: Mapping[str, Any]) -> str | None:
-        """Why the gateway refuses ``request``, as the client takes it, or
-        ``None``."""
-        metrics = list(request.get("metrics") or ())
-        for metric in metrics:
-            if metric not in self.metric_defs:
-                return f"unknown metric '{metric}'"
-        offered = self.group_bys(metrics or None)
-        names = [*(request.get("group_by") or ())]
-        names += [f["group_by"] for f in request.get("filters") or ()]
-        names += [
-            name.lstrip("-")
-            for name in request.get("order_by") or ()
-            if name.lstrip("-") not in metrics
-        ]
-        for text in request.get("where") or ():
-            names += _TEMPLATE_NAME.findall(text)
-        for name in names:
-            if not any(_accepts(group_by, name) for group_by in offered):
-                scope = ", ".join(metrics) or "a query without metrics"
-                return f"'{name}' is not available for {scope}"
-        if request.get("time_range") and not any(
-            g.name == "metric_time" for g in offered
-        ):
-            return f"{', '.join(metrics) or 'a query without metrics'} has no time"
-        if request.get("apply_group_by") is False and metrics:
-            return "apply_group_by=False lists the rows of a query without metrics"
+    def metrics_read(self, statement: str) -> list[str]:
+        """The metrics ``statement`` reads with ``AGG``, as
+        ``<table>.<metric>``."""
+        tree = sqlglot.parse_one(statement, read="trino")
+        tables = [table.name for table in tree.find_all(exp.Table)]
+        table = tables[0] if tables else ""
+        return [f"{table}.{node.this.name}" for node in tree.find_all(exp.Agg)]
+
+    def refuses(self, statement: str) -> str | None:
+        """Why the gateway refuses ``statement``, or ``None``: it reads one
+        table of the build, ``AGG`` of that table's metrics, and fields of it
+        or of the tables its relationships reach."""
+        try:
+            tree = sqlglot.parse_one(statement, read="trino")
+        except (sqlglot.errors.SqlglotError, ValueError) as error:
+            return f"the statement does not parse: {error}"
+        catalog = self._catalog()
+        tables = [table.name for table in tree.find_all(exp.Table)]
+        if len(tables) != 1 or catalog.table(tables[0]) is None:
+            return f"{', '.join(tables) or 'nothing'} is not a table of this semantic project"
+        table = catalog.table(tables[0])
+        metrics = {found.name for found in table.metrics()}
+        for node in tree.find_all(exp.Agg):
+            argument = node.this
+            if not isinstance(argument, exp.Column) or argument.name not in metrics:
+                return f"AGG({argument}) is not a metric of {table.name}"
+        paths = {tuple(g.path) for g in catalog.group_bys(table.name)}
+        for column in tree.find_all(exp.Column):
+            if column.find_ancestor(exp.Agg) is not None:
+                continue
+            path = tuple(part.name for part in column.parts)
+            if path not in paths:
+                return f"Column '{'.'.join(path)}' cannot be resolved"
         return None
-
-
-def _accepts(group_by: FakeGroupBy, name: str) -> bool:
-    if name == group_by.name:
-        return True
-    base, _, last = name.rpartition("__")
-    return (
-        base == group_by.name
-        and group_by.type == "TIME"
-        and (last in group_by.queryable_granularities or last.startswith("extract_"))
-    )
 
 
 def serving_wwi(**options: Any) -> FakeSemanticProject:
@@ -863,19 +927,3 @@ def serving_wwi(**options: Any) -> FakeSemanticProject:
     project = FakeSemanticProject("sales_ontology_p3", **options)
     project.serve({"models/generated.yml": wwi_generated()})
     return project
-
-
-def relations(schema: g.Schema) -> dict[str, dict[str, Any]]:
-    """The artifact's relations of the models the generator makes of
-    ``schema``, with the feature group ids :func:`build_graph` gives."""
-    return {
-        g.element_name(table.name): {
-            "catalog": "delta",
-            "schema": "ontmount_featurestore",
-            "table": f"{table.name}_{table.version}",
-            "columns": {c.name: c.data_type for c in table.columns},
-            "featureGroupId": position,
-            "eventTime": table.event_time,
-        }
-        for position, table in enumerate(schema.tables, start=1)
-    }

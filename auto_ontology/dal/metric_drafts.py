@@ -9,7 +9,9 @@ A draft is stored ``pending_confirmation`` at the end of the chat turn that
 drafted it. A confirmation moves it to ``confirming`` while it saves and
 compiles the definition, and from there to ``completed``,
 ``pending_promotion`` or ``failed``. Every move is one conditional update,
-so two confirmations of one draft never both move it.
+so two confirmations of one draft never both move it. ``saved_at`` records
+that a confirmation saved the definition file, which only then is the
+draft's to delete again.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from sqlalchemy import select
 
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store
-from auto_ontology.dal.types import new_id
+from auto_ontology.dal.types import new_id, utcnow
 from auto_ontology.store import _db
 
 _COLUMNS = (
@@ -36,6 +38,7 @@ _COLUMNS = (
     s.metric_drafts.c.state,
     s.metric_drafts.c.message,
     s.metric_drafts.c.build_id,
+    s.metric_drafts.c.saved_at,
     s.metric_drafts.c.created_at,
     s.metric_drafts.c.updated_at,
 )
@@ -96,6 +99,20 @@ def move_draft(
             s.metric_drafts.c.state.in_(from_states),
         )
         .values(state=state, message=message, build_id=build_id)
+    )
+    return bool(_db.changed(statement))
+
+
+def mark_saved(draft_id: str) -> bool:
+    """Record that the confirmation of the draft, ``confirming``, saved its
+    definition file; whether it was recorded."""
+    statement = (
+        s.metric_drafts.update()
+        .where(
+            s.metric_drafts.c.id == draft_id,
+            s.metric_drafts.c.state == s.METRIC_DRAFT_CONFIRMING,
+        )
+        .values(saved_at=utcnow())
     )
     return bool(_db.changed(statement))
 

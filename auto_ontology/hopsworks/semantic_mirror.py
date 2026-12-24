@@ -5,20 +5,25 @@
 """The graph mirrors the build the semantic layer serves, by reference
 (plan D41).
 
-:func:`mirror` reads the one build the gateway serves and its artifact,
-which is immutable and holds every definition file and each semantic model's
-relation, and writes from it alone, so that two builds are never mixed:
-``Table.semantic_model``, ``Column.dimension`` for each dimension and entity
-whose expression is one column, and a ``Metric`` per metric with what it
-reads (:func:`auto_ontology.dal.metrics.replace_semantic_mirror`). A build
-whose files and relations have the digest the graph mirrors already is not
-written: the build id moves whenever any feature group or catalog of the
-project changes, with an identical artifact (spike S2).
+:func:`mirror` reads the catalog of the one build the gateway serves, and
+from that build's artifact which feature group each dataset reads
+(``relations``) and which file declares each field (``fragments``); it
+writes from these alone, so that two builds are never mixed:
+``Table.semantic_model``, the dataset over a feature group;
+``Column.dimension``, the field ``<dataset>.<column>`` over a feature; and a
+``Metric`` per metric, ``<table>.<field>`` of an aggregate calculation of a
+dataset or a metric of a constellation, with the tables and columns it reads
+(:func:`auto_ontology.dal.metrics.replace_semantic_mirror`). A build whose
+catalog and relations have the digest the graph mirrors already only
+becomes the build the graph records it mirrors: the build id moves whenever
+any feature group of the project changes, with an identical catalog, and
+chat checks a draft's values only against an answer of the recorded build.
 
 It runs after a publication (:mod:`auto_ontology.hopsworks.semantic_publish`)
 and in the app when the gateway serves another build
-(:class:`SemanticWatch`), and in either case writes one generation of the
-graph. Definitions a person wrote in Hopsworks are mirrored the same way.
+(:class:`SemanticWatch`), in either case as the process's Hopsworks login,
+and writes one generation of the graph. Definitions a person wrote in
+Hopsworks are mirrored the same way.
 """
 
 from __future__ import annotations
@@ -27,416 +32,308 @@ import hashlib
 import json
 import logging
 import threading
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import sqlglot
 import sqlglot.expressions as exp
-import yaml
 
 from auto_ontology.dal.metrics import (
     MirroredMetric,
+    advance_semantic_mirror,
     replace_semantic_mirror,
     semantic_mirror_state,
 )
-from auto_ontology.hopsworks.semantic_generate import GENERATED
-from auto_ontology.hopsworks.semantic_project import Project, status_of
+from auto_ontology.hopsworks.semantic_bridge import (
+    aggregate_of,
+    aggregated,
+    canonical,
+)
+from auto_ontology.hopsworks.semantic_generate import (
+    DRAFTED,
+    GENERATED,
+    NOTES,
+    REPORTED_BY,
+)
+from auto_ontology.hopsworks.semantic_project import (
+    METRIC,
+    Catalog,
+    Project,
+    Table,
+    status_of,
+)
+from auto_ontology.hopsworks.semantic_sql import DIALECT
 from auto_ontology.store import context, graph_schema, provenance
 from auto_ontology.store.errors import LeaseHeldError
 from auto_ontology.store.provenance import Source
 
 logger = logging.getLogger(__name__)
 
-#: Where the app keeps the definitions drafted in chat (plan D43).
-DRAFTED = "models/drafted/"
 #: Seconds between two of the app's looks at the served build.
 WATCH_SECONDS = 60.0
+#: A metric's type: one whose expression reads other metrics with ``AGG``,
+#: or one that aggregates the rows.
+DERIVED = "derived"
+AGGREGATE = "aggregate"
 
 
-def digest(artifact: Mapping[str, Any]) -> str:
-    """What the mirror reads of a build: its files and its relations."""
-    files = sorted(
-        [str(f.get("path")), str(f.get("content"))] for f in artifact.get("files") or ()
-    )
-    document = {"files": files, "relations": artifact.get("relations") or {}}
+def digest(catalog: Catalog, artifact: Mapping[str, Any]) -> str:
+    """What the mirror reads of a build: its catalog, the feature group of
+    each dataset, the date it is reported by and the file of each field."""
+    document = {
+        "tables": [asdict(table) for table in catalog.tables],
+        "relations": artifact.get("relations") or {},
+        "files": sorted(_declared(artifact).items()),
+        "reported_by": _reported_by(artifact),
+    }
     return hashlib.sha256(
         json.dumps(document, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
 
 
 @dataclass
-class _Element:
-    """A semantic model, measure or metric of the build, with the file that
-    defines it."""
-
-    definition: Mapping[str, Any]
-    file: str
-
-
-@dataclass
 class Definitions:
     """What one build defines, as the graph mirrors it."""
 
-    #: Feature group id to the semantic model over it.
+    #: Feature group id to the dataset over it.
     semantic_models: dict[int, str] = field(default_factory=dict)
-    #: ``(feature group id, feature)`` to the group-by over it.
+    #: Feature group id to the date its dataset's metrics are reported by.
+    reported_by: dict[int, str] = field(default_factory=dict)
+    #: ``(feature group id, feature)`` to the field ``<dataset>.<column>``.
     dimensions: dict[tuple[int, str], str] = field(default_factory=dict)
     metrics: list[MirroredMetric] = field(default_factory=list)
 
 
-def _origin(path: str) -> str:
+def _origin(path: str | None) -> str:
     if path == GENERATED:
         return "generated"
-    if path.startswith(DRAFTED):
+    if (path or "").startswith(DRAFTED):
         return "drafted"
     return "authored"
 
 
-def _model_paths(artifact: Mapping[str, Any]) -> tuple[str, ...] | None:
-    """The directories a ``DBT`` build reads, ``None`` for a format that
-    reads every file."""
-    if str(artifact.get("format") or "").upper() != "DBT":
-        return None
-    for found in artifact.get("files") or ():
-        if found.get("path") == "dbt_project.yml":
-            try:
-                project = yaml.safe_load(found.get("content") or "") or {}
-            except yaml.YAMLError:
-                break
-            paths = project.get("model-paths") if isinstance(project, dict) else None
-            if isinstance(paths, list) and paths:
-                return tuple(str(p).strip("/") + "/" for p in paths)
-    return ("models/",)
-
-
-def _documents(artifact: Mapping[str, Any]) -> Iterable[tuple[str, Any]]:
-    paths = _model_paths(artifact)
-    for found in artifact.get("files") or ():
-        path = str(found.get("path") or "")
-        if paths is not None and not path.startswith(paths):
-            continue
-        content = str(found.get("content") or "")
+def _fragments(artifact: Mapping[str, Any]) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Each definition file of the build, by path, with what it declares."""
+    fragments = artifact.get("fragments") or {}
+    for fragment_path in sorted(fragments):
         try:
-            if path.endswith(".json"):
-                yield path, json.loads(content)
-                continue
-            for document in yaml.safe_load_all(content):
-                yield path, document
-        except (ValueError, yaml.YAMLError):
-            logger.warning("Definition file %s of the build does not parse", path)
-
-
-def _mappings(document: Any, many: str, one: str) -> list[Mapping[str, Any]]:
-    if not isinstance(document, Mapping):
-        return []
-    found = list(document.get(many) or [])
-    if isinstance(document.get(one), Mapping):
-        found.append(document[one])
-    return [item for item in found if isinstance(item, Mapping)]
-
-
-def _unquoted(text: str) -> str:
-    text = text.strip()
-    if len(text) > 1 and text[0] == text[-1] == '"':
-        return text[1:-1].replace('""', '"')
-    return text
-
-
-def _column(expr: Any, name: str, columns: Mapping[str, str]) -> str | None:
-    """The relation's column an element's expression is, when it is one
-    column; ``columns`` by lower-cased name."""
-    text = _unquoted(str(expr if expr is not None else name))
-    found = columns.get(text.lower())
-    if found is not None:
-        return found
-    try:
-        tree = sqlglot.parse_one(text, read="trino")
-    except (sqlglot.errors.SqlglotError, ValueError):
-        return None
-    return columns.get(tree.name.lower()) if isinstance(tree, exp.Column) else None
-
-
-def _read_columns(expr: Any, name: str, columns: Mapping[str, str]) -> list[str]:
-    """The relation's columns an expression reads."""
-    single = _column(expr, name, columns)
-    if single is not None:
-        return [single]
-    try:
-        tree = sqlglot.parse_one(str(expr), read="trino")
-    except (sqlglot.errors.SqlglotError, ValueError):
-        return []
-    found = [columns.get(c.name.lower()) for c in tree.find_all(exp.Column)]
-    return sorted({c for c in found if c is not None})
-
-
-def _name(reference: Any) -> str | None:
-    if isinstance(reference, Mapping):
-        reference = reference.get("name")
-    return str(reference) if reference else None
-
-
-def _models_and_metrics(
-    artifact: Mapping[str, Any],
-) -> tuple[dict[str, _Element], dict[str, _Element]]:
-    models: dict[str, _Element] = {}
-    metrics: dict[str, _Element] = {}
-    for path, document in _documents(artifact):
-        for model in _mappings(document, "semantic_models", "semantic_model"):
-            models.setdefault(str(model.get("name", "")).lower(), _Element(model, path))
-        for metric in _mappings(document, "metrics", "metric"):
-            metrics.setdefault(
-                str(metric.get("name", "")).lower(), _Element(metric, path)
-            )
-    return models, metrics
-
-
-def computation(model: Any, agg: Any, expr: Any) -> tuple[str, str, str]:
-    """What a simple metric computes, comparable across spellings:
-    lower-cased, its expression without spaces or double quotes."""
-    aggregation = str(agg or "").lower()
-    return (
-        str(model or "").lower(),
-        "average" if aggregation == "avg" else aggregation,
-        "".join(ch for ch in str(expr or "").lower() if not ch.isspace() and ch != '"'),
-    )
-
-
-def computed_metrics(artifact: Mapping[str, Any]) -> dict[tuple[str, str, str], str]:
-    """Each simple metric of the build without a filter, by its
-    :func:`computation`; the first by file order when two compute the
-    same."""
-    models, metrics = _models_and_metrics(artifact)
-    measures: dict[str, tuple[str, Mapping[str, Any]]] = {}
-    for model in models.values():
-        for measure in model.definition.get("measures") or ():
-            if isinstance(measure, Mapping) and measure.get("name"):
-                measures.setdefault(
-                    str(measure["name"]).lower(),
-                    (str(model.definition.get("name") or ""), measure),
-                )
-    found: dict[tuple[str, str, str], str] = {}
-    for name, metric in metrics.items():
-        definition = metric.definition
-        params = definition.get("type_params") or {}
-        if (
-            str(definition.get("type") or "").lower() != "simple"
-            or definition.get("filter")
-            or not isinstance(params, Mapping)
-        ):
+            fragment = json.loads(fragments[fragment_path])
+        except (TypeError, ValueError):
+            logger.warning("Fragment %s of the build does not parse", fragment_path)
             continue
-        inline = params.get("metric_aggregation_params")
-        if isinstance(inline, Mapping):
-            key = computation(
-                inline.get("semantic_model"),
-                inline.get("agg"),
-                params.get("expr") or name,
-            )
-        else:
-            reference = params.get("measure")
-            if isinstance(reference, Mapping) and reference.get("filter"):
-                continue
-            measure_name = _name(reference)
-            owned = measures.get(measure_name.lower()) if measure_name else None
-            if owned is None:
-                continue
-            model_name, measure = owned
-            key = computation(
-                model_name, measure.get("agg"), measure.get("expr") or measure["name"]
-            )
-        found.setdefault(key, str(definition.get("name") or name))
+        if isinstance(fragment, Mapping):
+            yield str(fragment_path).removesuffix(".json"), fragment
+
+
+def _reported_by(artifact: Mapping[str, Any]) -> dict[str, str]:
+    """The date each dataset's metrics are reported by, as its ``meta``
+    records it."""
+    found: dict[str, str] = {}
+    for _, fragment in _fragments(artifact):
+        for dataset in fragment.get("datasets") or ():
+            meta = dataset.get("meta") if isinstance(dataset, Mapping) else None
+            notes = meta.get(NOTES) if isinstance(meta, Mapping) else None
+            date = notes.get(REPORTED_BY) if isinstance(notes, Mapping) else None
+            if date:
+                found.setdefault(str(dataset.get("name")), str(date))
     return found
 
 
-def definitions(artifact: Mapping[str, Any]) -> Definitions:
-    """What the build whose artifact is ``artifact`` defines, from the
-    artifact alone."""
+def _declared(artifact: Mapping[str, Any]) -> dict[str, str]:
+    """The file each table and field is declared in, as ``<table>`` and
+    ``<table>.<field>``, by the build's fragments; the first by path when
+    two declare one."""
+    found: dict[str, str] = {}
+    for path, fragment in _fragments(artifact):
+        for collection in ("datasets", "entities", "constellations"):
+            for table in fragment.get(collection) or ():
+                if not isinstance(table, Mapping) or not table.get("name"):
+                    continue
+                name = str(table["name"])
+                if table.get("source") is not None or collection != "datasets":
+                    found.setdefault(name, path)
+                for kind in ("calculations", "metrics", "attributes"):
+                    for declared in table.get(kind) or ():
+                        if isinstance(declared, Mapping) and declared.get("name"):
+                            found.setdefault(f"{name}.{declared['name']}", path)
+    return found
+
+
+def computation(table: Any, agg: Any, expr: Any) -> tuple[str, str, str]:
+    """What an aggregate calculation of ``table`` computes, comparable
+    across spellings of its row-level expression
+    (:func:`~auto_ontology.hopsworks.semantic_bridge.canonical`)."""
+    aggregation = str(agg or "").lower()
+    return (
+        str(table or "").lower(),
+        "average" if aggregation == "avg" else aggregation,
+        canonical(expr),
+    )
+
+
+def computed_metrics(catalog: Catalog) -> dict[tuple[str, str, str], str]:
+    """Each metric of a dataset of ``catalog`` that is one aggregate over
+    its rows (:func:`~auto_ontology.hopsworks.semantic_bridge.aggregate_of`),
+    by its :func:`computation`, as ``<dataset>.<metric>``; the first by
+    catalog order when two compute the same."""
+    found: dict[tuple[str, str, str], str] = {}
+    for table in catalog.tables:
+        if table.type != "dataset":
+            continue
+        for metric in table.metrics():
+            read = aggregate_of(metric.expr)
+            if read is not None:
+                found.setdefault(
+                    computation(table.name, *read), f"{table.name}.{metric.name}"
+                )
+    return found
+
+
+def _columns_read(expr: str | None) -> list[tuple[str | None, str]]:
+    """``(qualifier, column)`` of each column ``expr`` names outside
+    ``AGG``, the qualifier a relationship or a dataset of a constellation."""
+    try:
+        tree = sqlglot.parse_one(str(expr or ""), read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return []
+    return [
+        (column.table or None, column.name)
+        for column in tree.find_all(exp.Column)
+        if column.find_ancestor(exp.Agg) is None
+    ]
+
+
+def definitions(catalog: Catalog, artifact: Mapping[str, Any]) -> Definitions:
+    """What the build whose catalog is ``catalog`` and artifact
+    ``artifact`` defines."""
     relations = artifact.get("relations") or {}
-    models, metrics = _models_and_metrics(artifact)
+    declared = _declared(artifact)
     out = Definitions()
-    measures: dict[str, tuple[_Element, Mapping[str, Any], int, dict[str, str]]] = {}
-    groups: dict[int, list[tuple[bool, str]]] = {}
-    model_groups: dict[str, tuple[int, dict[str, str]]] = {}
-    candidates: dict[tuple[int, str], list[tuple[bool, bool, str]]] = {}
-    for name, model in models.items():
-        relation = relations.get(name) or relations.get(model.definition.get("name"))
+    groups: dict[str, int] = {}
+    over: dict[int, list[tuple[bool, str]]] = {}
+    for table in catalog.tables:
+        relation = relations.get(table.name) if table.type == "dataset" else None
         group = (relation or {}).get("featureGroupId")
         if group is None:
             continue
-        group = int(group)
-        columns = {str(c).lower(): str(c) for c in (relation.get("columns") or {})}
-        generated = model.file == GENERATED
-        groups.setdefault(group, []).append((not generated, name))
-        model_groups[name] = (group, columns)
-        definition = model.definition
-        entities = [
-            e for e in definition.get("entities") or () if isinstance(e, Mapping)
-        ]
-        primary = next(
-            (_name(e) for e in entities if str(e.get("type", "")).lower() == "primary"),
-            None,
-        ) or _name(definition.get("primary_entity"))
-        for entity in entities:
-            column = _column(entity.get("expr"), str(entity.get("name")), columns)
-            if column is not None:
-                candidates.setdefault((group, column), []).append(
-                    (not generated, True, str(entity.get("name")).lower())
-                )
-        for dimension in definition.get("dimensions") or ():
-            if not isinstance(dimension, Mapping) or primary is None:
-                continue
-            column = _column(dimension.get("expr"), str(dimension.get("name")), columns)
-            if column is not None:
-                candidates.setdefault((group, column), []).append(
-                    (
-                        not generated,
-                        False,
-                        f"{primary}__{dimension.get('name')}".lower(),
-                    )
-                )
-        for measure in definition.get("measures") or ():
-            if isinstance(measure, Mapping) and measure.get("name"):
-                measures[str(measure["name"]).lower()] = (
-                    model,
-                    measure,
-                    group,
-                    columns,
-                )
-                if measure.get("create_metric"):
-                    metrics.setdefault(
-                        str(measure["name"]).lower(),
-                        _Element(
-                            {
-                                "name": measure["name"],
-                                "type": "simple",
-                                "label": measure.get("label"),
-                                "description": measure.get("description"),
-                                "type_params": {"measure": measure["name"]},
-                            },
-                            model.file,
-                        ),
-                    )
-    out.semantic_models = {
-        group: sorted(found)[0][1] for group, found in groups.items()
+        groups[table.name] = int(group)
+        generated = declared.get(table.name) == GENERATED
+        over.setdefault(int(group), []).append((not generated, table.name))
+    out.semantic_models = {group: sorted(found)[0][1] for group, found in over.items()}
+    dates = _reported_by(artifact)
+    out.reported_by = {
+        group: dates[name]
+        for group, name in out.semantic_models.items()
+        if name in dates
     }
-    out.dimensions = {key: sorted(found)[0][2] for key, found in candidates.items()}
+    chosen = set(out.semantic_models.values())
+    for table in catalog.tables:
+        if table.name not in chosen:
+            continue
+        for column in table.fields:
+            if column.kind == "column":
+                out.dimensions[(groups[table.name], column.name)] = (
+                    f"{table.name}.{column.name}"
+                )
     resolved: dict[str, tuple[str, set[tuple[int, str | None]]]] = {}
 
     def resolve(
-        name: str, seen: frozenset[str] = frozenset()
+        table: Table, name: str, seen: frozenset[str] = frozenset()
     ) -> tuple[str, set[tuple[int, str | None]]]:
-        """The fingerprint of metric ``name`` and what it reads."""
-        if name in resolved:
-            return resolved[name]
-        element = metrics.get(name)
-        if element is None or name in seen:
-            return hashlib.sha256(name.encode()).hexdigest(), set()
-        definition = element.definition
-        params = definition.get("type_params") or {}
+        """The fingerprint of the metric ``name`` of ``table`` and the
+        feature groups and features it reads."""
+        key = f"{table.name}.{name}"
+        if key in resolved:
+            return resolved[key]
+        found = table.field(name)
+        if found is None or key in seen:
+            return hashlib.sha256(key.encode()).hexdigest(), set()
         reads: set[tuple[int, str | None]] = set()
-        parts: list[Any] = [definition]
-        for measure_name in _measure_inputs(params):
-            found = measures.get(measure_name.lower())
-            if found is None:
-                continue
-            _, measure, group, columns = found
-            reads.add((group, None))
-            reads |= {
-                (group, c)
-                for c in _read_columns(
-                    measure.get("expr"), str(measure.get("name")), columns
-                )
-            }
-            parts.append({"measure": measure, "feature_group": group})
-        aggregation = params.get("metric_aggregation_params")
-        if isinstance(aggregation, Mapping) and aggregation.get("semantic_model"):
-            target = model_groups.get(str(aggregation["semantic_model"]).lower())
-            if target is not None:
-                group, columns = target
-                reads.add((group, None))
-                expr = params.get("expr")
-                if expr is not None:
-                    reads |= {(group, c) for c in _read_columns(expr, "", columns)}
-                parts.append({"feature_group": group})
-        for metric_name in _metric_inputs(params):
-            fingerprint, more = resolve(metric_name.lower(), seen | {name})
+        parts: list[Any] = [found.expr]
+        own = groups.get(table.name)
+        if own is not None:
+            reads.add((own, None))
+            parts.append({"feature_group": own})
+        for qualifier, column in _columns_read(found.expr):
+            group = own if qualifier is None else groups.get(qualifier)
+            if group is not None:
+                reads |= {(group, None), (group, column)}
+                parts.append({"feature_group": group, "column": column})
+        for metric in aggregated(found.expr):
+            fingerprint, more = resolve(table, metric, seen | {key})
             reads |= more
-            parts.append({"metric": metric_name, "fingerprint": fingerprint})
+            parts.append({"metric": metric, "fingerprint": fingerprint})
         fingerprint = hashlib.sha256(
             json.dumps(parts, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
-        resolved[name] = (fingerprint, reads)
-        return resolved[name]
+        resolved[key] = (fingerprint, reads)
+        return resolved[key]
 
-    for name, element in sorted(metrics.items()):
-        definition = element.definition
-        fingerprint, reads = resolve(name)
-        out.metrics.append(
-            MirroredMetric(
-                name=name,
-                label=_text(definition.get("label")) or name,
-                description=_text(definition.get("description")),
-                type=str(definition.get("type") or "simple").lower(),
-                origin=_origin(element.file),
-                fingerprint=fingerprint,
-                reads=tuple(sorted(reads, key=lambda r: (r[0], r[1] or ""))),
+    for table in catalog.tables:
+        if table.type not in ("dataset", "constellation"):
+            continue
+        for metric in table.fields:
+            if metric.kind != METRIC:
+                continue
+            name = f"{table.name}.{metric.name}"
+            fingerprint, reads = resolve(table, metric.name)
+            out.metrics.append(
+                MirroredMetric(
+                    name=name,
+                    label=metric.label or name,
+                    description=metric.description,
+                    type=DERIVED if aggregated(metric.expr) else AGGREGATE,
+                    origin=_origin(declared.get(name)),
+                    fingerprint=fingerprint,
+                    reads=tuple(sorted(reads, key=lambda r: (r[0], r[1] or ""))),
+                )
             )
-        )
+    out.metrics.sort(key=lambda metric: metric.name)
     return out
 
 
-def _text(value: Any) -> str | None:
-    return str(value) if value not in (None, "") else None
-
-
-def _measure_inputs(params: Mapping[str, Any]) -> list[str]:
-    """The measures a metric's parameters read."""
-    found = [_name(params.get("measure"))]
-    conversion = params.get("conversion_type_params") or {}
-    if isinstance(conversion, Mapping):
-        found += [
-            _name(conversion.get("base_measure")),
-            _name(conversion.get("conversion_measure")),
-        ]
-    return [name for name in found if name]
-
-
-def _metric_inputs(params: Mapping[str, Any]) -> list[str]:
-    """The metrics a ratio, derived or cumulative metric reads."""
-    found = [_name(params.get("numerator")), _name(params.get("denominator"))]
-    found += [_name(m) for m in params.get("metrics") or ()]
-    found.append(_name(params.get("metric")))
-    return [name for name in found if name]
+class NotServedYet(Exception):
+    """The gateway gave the catalog of another build than the one asked
+    for: each of its processes keeps its view of a project for a session."""
 
 
 def mirror(project: Project, build_id: int | None = None) -> list[str]:
-    """Make the bound graph mirror the build ``project`` serves, or
-    ``build_id``; one report line.
+    """Make the bound graph mirror the build ``project`` serves, as its
+    caller; one report line. With ``build_id``, the build the caller was
+    told is served, raises :class:`NotServedYet` for the catalog of another
+    one: build ids name builds, and say nothing of their order.
 
-    Writes nothing when no build is served, or when the build's files and
-    relations have the digest the graph mirrors already. Runs in the
-    caller's binding, a job's or a write of the app, which makes what it
-    writes one generation; the vectors of the metrics it changed are
+    Writes nothing when no build is served, and only the build's id when
+    its catalog and relations have the digest the graph mirrors already.
+    Runs in the caller's binding, a job's or a write of the app, which makes
+    what it writes one generation; the vectors of the metrics it changed are
     refreshed once that is accepted. Raises what the client and the graph
     raise.
     """
-    build = build_id if build_id is not None else project.serving_build()
+    catalog = project.catalog()
+    build = catalog.build_id
     if build is None:
         return ["nothing to mirror: the semantic project serves no build"]
+    if build_id is not None and build != build_id:
+        raise NotServedYet(f"the gateway still answers from build {build}")
     artifact = project.artifact(build)
-    found = digest(artifact)
+    found = digest(catalog, artifact)
     state = semantic_mirror_state()
     if state["digest"] == found:
+        if state["build_id"] != build:
+            advance_semantic_mirror(build)
         return [
             f"build {build} defines what build {state['build_id']} did: the graph "
             "mirrors it already"
         ]
-    defined = definitions(artifact)
+    defined = definitions(catalog, artifact)
     with provenance.source(Source.SEMANTIC_LAYER, f"build {build}"):
         written = replace_semantic_mirror(
             build_id=build,
             digest=found,
             semantic_models=defined.semantic_models,
+            reported_by=defined.reported_by,
             dimensions=defined.dimensions,
             metrics=defined.metrics,
         )
@@ -447,17 +344,17 @@ def mirror(project: Project, build_id: int | None = None) -> list[str]:
         context.after_commit(lambda: bound.refresh({graph_schema.METRIC: refreshed}))
     return [
         f"mirrored build {build}: {len(defined.metrics)} metrics, "
-        f"{len(defined.semantic_models)} semantic models, "
-        f"{len(defined.dimensions)} columns with a group-by; "
+        f"{len(defined.semantic_models)} datasets, "
+        f"{len(defined.dimensions)} columns with a field; "
         f"{len(written.changed)} metrics written, {len(written.removed)} removed"
     ]
 
 
 #: What the gateway answers while a project has no valid build.
 NO_VALID_BUILD = "SEMANTIC_LAYER_NO_VALID_BUILD"
-#: The issue of a build with no semantic model, which the backend compiles
-#: when a project is created, before its first file is saved.
-EMPTY = "EMPTY"
+#: The issue of a build with no definitions, which the backend compiles when
+#: a project is created, before its first file is saved.
+EMPTY = "NO_DEFINITIONS"
 
 
 def awaits_first_build(project: Project, error: BaseException) -> bool:
@@ -525,6 +422,9 @@ class SemanticWatch:
             logger.info(
                 "Semantic layer: build %s waits for the writer: %s", build, held
             )
+            return []
+        except NotServedYet as behind:
+            logger.info("Semantic layer: build %s waits: %s", build, behind)
             return []
         except Exception as error:
             if self._project is not None and awaits_first_build(self._project, error):

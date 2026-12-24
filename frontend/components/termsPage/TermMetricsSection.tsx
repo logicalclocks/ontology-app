@@ -54,9 +54,9 @@ type TermMetricsSectionProps = {
 };
 
 /**
- * The metrics of the semantic project that read a Term's tables, and the
- * dimensions it groups those tables' columns by. Read-only: both are defined
- * in the Hopsworks semantic layer.
+ * The metrics of the semantic project that read a Term's tables, and its
+ * fields over those tables' columns. Read-only: both are defined in the
+ * Hopsworks semantic layer.
  */
 export const TermMetricsSection = ({ termId }: TermMetricsSectionProps) => {
 	const [loaded, setLoaded] = useState<{ termId: string; data: TermMetrics } | null>(null);

@@ -284,13 +284,14 @@ def update_column_attribute(
 
 @router.get("/terms/{term_id}/metrics", response_model=TermMetricsResponse)
 def list_term_metrics(term_id: str) -> dict:
-    """Return the metrics and dimensions the semantic project serves over a
+    """Return the metrics and fields the semantic project serves over a
     Term's tables.
 
     ``metrics`` are the served build's metrics that read one of the tables
     representing the Term or one of their columns; ``dimensions`` are those
-    tables' columns with a group-by, such as ``order__status``. Both are
-    empty for a Term the build does not reach, or an unknown one.
+    tables' columns with a field in the semantic layer, as
+    ``<dataset>.<column>``. Both are empty for a Term the build does not
+    reach, or an unknown one.
     """
     return {"data": metrics_dal.fetch_term_metrics(term_id)}
 

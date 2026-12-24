@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The graph mirrors the served build by reference (plan D41): what it
-writes from one build's artifact, nothing for an artifact it mirrors
-already, and one generation of the app's graph per mirror."""
+writes from one build's catalog, nothing for one it mirrors already, and
+one generation of the app's graph per mirror."""
 
 from __future__ import annotations
 
@@ -27,8 +27,14 @@ from auto_ontology.hopsworks.semantic_generate import (
     Reserved,
     generate,
 )
-from auto_ontology.hopsworks.semantic_mirror import SemanticWatch, digest, mirror
-from auto_ontology.hopsworks.semantic_project import Project
+from auto_ontology.hopsworks.semantic_mirror import (
+    NotServedYet,
+    SemanticWatch,
+    definitions,
+    digest,
+    mirror,
+)
+from auto_ontology.hopsworks.semantic_project import Catalog, Project
 from auto_ontology.hopsworks.semantic_publish import Clock, publish
 from auto_ontology.hopsworks.tests.fakes import STORE
 from auto_ontology.hopsworks.tests.semantic_fakes import (
@@ -36,12 +42,14 @@ from auto_ontology.hopsworks.tests.semantic_fakes import (
     FakeSemanticLayerError,
     FakeSemanticProject,
     build_graph,
-    relations,
+    serving_wwi,
     wwi_model,
     wwi_schema,
 )
 from auto_ontology.store import context, cypher, history
 from auto_ontology.store.errors import LeaseHeldError
+
+REVENUE = "sales_order_lines.revenue"
 
 
 def make(names: Reserved, previous: Previous) -> Generated:
@@ -51,8 +59,10 @@ def make(names: Reserved, previous: Previous) -> Generated:
 
 
 def _published() -> tuple[FakeSemanticProject, int]:
-    fake = FakeSemanticProject("wwi", relations=relations(wwi_schema()))
-    published = publish(Project(fake), make, Clock(lambda s: None, lambda: 0.0))
+    fake = FakeSemanticProject("wwi")
+    published = publish(
+        Project(fake), make, Clock(lambda s: None, lambda: 0.0), system="wwi"
+    )
     assert published.build is not None and published.build.id is not None
     return fake, published.build.id
 
@@ -81,8 +91,8 @@ def _metrics() -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in dal_metrics.fetch_metrics()}
 
 
-def _model(document: dict[str, Any], name: str) -> dict[str, Any]:
-    return next(m for m in document["semantic_models"] if m["name"] == name)
+def _dataset(document: dict[str, Any], name: str) -> dict[str, Any]:
+    return next(d for d in document["knowledge"]["datasets"] if d["name"] == name)
 
 
 def _ids(columns: dict[tuple[str, str], str], *keys: tuple[str, str]) -> list[str]:
@@ -99,34 +109,44 @@ def _table_ids() -> dict[str, str]:
 def test_the_mirror_writes_what_the_served_build_defines() -> None:
     columns = build_graph(Ontology(), wwi_schema(), STORE)
     fake, build = _published()
+    fake.calls.clear()
 
     [line] = mirror(Project(fake))
 
     assert line.startswith(f"mirrored build {build}: ")
+    # As the process's login: a build's names are no member's.
+    assert fake.gateway_calls() == [("catalog", None)]
     assert _semantic_models() == {
         table.name: table.name for table in wwi_schema().tables
     }
-    dimensions = _dimensions()
-    assert dimensions[("sales_orders", "status")] == "order__status"
-    assert dimensions[("sales_orders", "order_id")] == "order"
-    assert dimensions[("sales_order_lines", "order_id")] == "order"
-    assert dimensions[("sales_products", "name")] == "product__product_name"
-    assert dimensions[("sales_customers", "account_opened")] == (
-        "customer__account_opened"
-    )
+    assert dal_metrics.fetch_reporting_dates() == {
+        "sales_customers": "account_opened",
+        "sales_order_lines": "sales_orders.order_date",
+        "sales_orders": "order_date",
+    }
+    # Every feature has the field its dataset gives it, keys among them.
+    assert _dimensions() == {
+        (table.name, column.name): f"{table.name}.{column.name}"
+        for table in wwi_schema().tables
+        for column in table.columns
+    }
     metrics = _metrics()
-    generated = {m["name"] for m in yaml.safe_load(fake.files[GENERATED])["metrics"]}
-    assert set(metrics) == generated
-    revenue = metrics["revenue"]
-    assert (revenue["type"], revenue["origin"], revenue["build_id"]) == (
-        "simple",
+    generated = yaml.safe_load(fake.files[GENERATED])["knowledge"]["datasets"]
+    assert set(metrics) == {
+        f"{dataset['name']}.{calculation['name']}"
+        for dataset in generated
+        for calculation in dataset["calculations"]
+    }
+    revenue = metrics[REVENUE]
+    assert (revenue["label"], revenue["type"], revenue["origin"]) == (
+        "Revenue",
+        "aggregate",
         "generated",
-        build,
     )
-    tables = _table_ids()
+    assert revenue["build_id"] == build
     assert revenue["reads"] == sorted(
         [
-            tables["sales_order_lines"],
+            _table_ids()["sales_order_lines"],
             *_ids(
                 columns,
                 ("sales_order_lines", "quantity"),
@@ -134,31 +154,27 @@ def test_the_mirror_writes_what_the_served_build_defines() -> None:
             ),
         ]
     )
-    ratio = metrics["revenue_per_order"]
-    assert ratio["type"] == "ratio"
-    assert set(ratio["reads"]) == set(revenue["reads"]) | {
-        tables["sales_orders"],
-        columns[("sales_orders", "order_id")],
-    }
+    ratio = metrics["sales_order_lines.average_unit_price"]
+    assert (ratio["type"], ratio["reads"]) == ("derived", revenue["reads"])
     [stamp] = cypher.read(
-        "MATCH (m:Metric {name: 'revenue'}) RETURN m.src AS src, m.src_ref AS ref"
+        "MATCH (m:Metric {name: $name}) RETURN m.src AS src, m.src_ref AS ref",
+        name=REVENUE,
     )
     assert stamp == {"src": "semantic_layer", "ref": f"build {build}"}
     assert dal_metrics.semantic_mirror_state()["build_id"] == build
 
 
-def test_a_build_whose_artifact_is_mirrored_already_writes_nothing(
+def test_a_build_that_defines_what_is_mirrored_already_only_records_its_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     build_graph(Ontology(), wwi_schema(), STORE)
     fake, build = _published()
     mirror(Project(fake))
     before = _metrics()
-    # A feature group appears elsewhere in the project: a new build id, the
-    # same files and relations (spike S2).
+    # A feature group appears elsewhere in the project: a new build id that
+    # defines the same.
     again = fake.compile()
     assert again.id != build and fake.current_build_id == again.id
-    assert digest(fake.artifacts[again.id]) == digest(fake.artifacts[build])
 
     def refuse(**kwargs: Any) -> Any:
         raise AssertionError("the graph was written")
@@ -169,6 +185,18 @@ def test_a_build_whose_artifact_is_mirrored_already_writes_nothing(
         f"build {again.id} defines what build {build} did: the graph mirrors it already"
     ]
     assert _metrics() == before
+    assert dal_metrics.semantic_mirror_state()["build_id"] == again.id
+
+
+def test_the_digest_follows_what_the_mirror_reads() -> None:
+    fake = serving_wwi()
+    catalog, artifact = Project(fake).catalog(), fake.get_artifact()
+    first = digest(catalog, artifact)
+
+    assert digest(Project(fake).catalog(), fake.get_artifact()) == first
+    moved = {**artifact, "relations": {"sales_orders": {"featureGroupId": 99}}}
+    assert digest(catalog, moved) != first
+    assert digest(Catalog(catalog.tables[1:]), artifact) != first
 
 
 def test_a_change_of_the_build_is_written_and_what_left_it_removed() -> None:
@@ -177,52 +205,158 @@ def test_a_change_of_the_build_is_written_and_what_left_it_removed() -> None:
     mirror(Project(fake))
     first = _metrics()
     document = yaml.safe_load(fake.files[GENERATED])
-    lines = _model(document, "sales_order_lines")
-    next(m for m in lines["measures"] if m["name"] == "revenue")["expr"] = (
-        "quantity * unit_price * 0.9"
-    )
-    document["metrics"] = [m for m in document["metrics"] if m["name"] != "units"]
+    lines = _dataset(document, "sales_order_lines")
+    for calculation in lines["calculations"]:
+        if calculation["name"] == "revenue":
+            calculation["expr"] = "SUM(quantity * unit_price * 0.9)"
+    lines["calculations"] = [
+        c
+        for c in lines["calculations"]
+        if c["name"] not in ("units", "average_unit_price")
+    ]
     fake.files[GENERATED] = yaml.safe_dump(document, sort_keys=False)
     fake.files["models/mine.yml"] = (
-        "metrics:\n  - name: big_orders\n    label: Big orders\n    type: simple\n"
-        "    type_params:\n      measure: order_count\n"
-        "    filter: \"{{ Dimension('order__status') }} = 'Delivered'\"\n"
+        "knowledge:\n  datasets:\n    - name: sales_orders\n      calculations:\n"
+        "        - {name: people, expr: COUNT(DISTINCT salesperson)}\n"
     )
-    fake.files["models/drafted/units_sold.yml"] = (
-        "metrics:\n  - name: units_sold\n    type: simple\n    type_params:\n"
-        "      expr: quantity\n      metric_aggregation_params:\n"
-        "        semantic_model: sales_order_lines\n        agg: sum\n"
+    fake.files["models/drafted/sales_order_lines.units_sold.yml"] = (
+        "knowledge:\n  datasets:\n    - name: sales_order_lines\n"
+        "      calculations: [{name: units_sold, expr: SUM(quantity)}]\n"
     )
     build = fake.compile()
 
     mirror(Project(fake))
     second = _metrics()
 
-    assert second["revenue"]["fingerprint"] != first["revenue"]["fingerprint"]
-    assert second["revenue"]["id"] == first["revenue"]["id"]
-    assert second["order_count"]["fingerprint"] == first["order_count"]["fingerprint"]
-    assert second["order_count"]["build_id"] == build.id
-    assert second["big_orders"]["origin"] == "authored"
-    drafted = second["units_sold"]
+    assert second[REVENUE]["fingerprint"] != first[REVENUE]["fingerprint"]
+    assert second[REVENUE]["id"] == first[REVENUE]["id"]
+    count = "sales_orders.order_count"
+    assert second[count]["fingerprint"] == first[count]["fingerprint"]
+    assert second[count]["build_id"] == build.id
+    assert second["sales_orders.people"]["origin"] == "authored"
+    drafted = second["sales_order_lines.units_sold"]
     assert drafted["origin"] == "drafted"
     assert len(drafted["reads"]) == 2
-    assert "units" in first and "units" not in second
+    assert "sales_order_lines.units" in first
+    assert "sales_order_lines.units" not in second
+
+
+def test_a_change_of_an_input_is_a_change_of_the_metric_that_reads_it() -> None:
+    def derived(expr: str) -> str:
+        catalog = Catalog.read(
+            {
+                "tables": [
+                    {
+                        "name": "orders",
+                        "type": "dataset",
+                        "fields": [
+                            {"name": "revenue", "kind": "metric", "expr": expr},
+                            {
+                                "name": "half",
+                                "kind": "metric",
+                                "expr": "AGG(revenue) / 2",
+                            },
+                        ],
+                    }
+                ]
+            }
+        )
+        artifact = {"relations": {"orders": {"featureGroupId": 1}}}
+        found = {m.name: m for m in definitions(catalog, artifact).metrics}
+        return found["orders.half"].fingerprint
+
+    assert derived("SUM(a)") == derived("SUM(a)") != derived("SUM(b)")
+
+
+def test_a_constellations_metric_reads_the_datasets_it_names() -> None:
+    catalog = Catalog.read(
+        {
+            "tables": [
+                {
+                    "name": name,
+                    "type": "dataset",
+                    "fields": [{"name": "amount", "kind": "column"}],
+                }
+                for name in ("orders", "payments")
+            ]
+            + [
+                {
+                    "name": "sales",
+                    "type": "constellation",
+                    "fields": [
+                        {
+                            "name": "paid",
+                            "kind": "metric",
+                            "expr": "SUM(payments.amount)",
+                        },
+                        {
+                            "name": "unpaid",
+                            "kind": "metric",
+                            "expr": "SUM(orders.amount) - AGG(paid)",
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    artifact = {
+        "relations": {
+            "orders": {"featureGroupId": 1},
+            "payments": {"featureGroupId": 2},
+        },
+        "fragments": {"models/sales.yml.json": "not json"},
+    }
+
+    found = {m.name: m for m in definitions(catalog, artifact).metrics}
+
+    assert found["sales.paid"].reads == ((2, None), (2, "amount"))
+    assert found["sales.unpaid"].reads == (
+        (1, None),
+        (1, "amount"),
+        (2, None),
+        (2, "amount"),
+    )
+    assert (found["sales.unpaid"].type, found["sales.paid"].origin) == (
+        "derived",
+        "authored",
+    )
+
+
+def test_the_generated_dataset_is_the_one_over_a_feature_group_two_read() -> None:
+    catalog = Catalog.read(
+        {
+            "tables": [
+                {
+                    "name": name,
+                    "type": "dataset",
+                    "fields": [{"name": "status", "kind": "column"}],
+                }
+                for name in ("a_copy", "orders")
+            ]
+        }
+    )
+    artifact = {
+        "relations": {
+            "a_copy": {"featureGroupId": 1},
+            "orders": {"featureGroupId": 1},
+        },
+        "fragments": {
+            f"{GENERATED}.json": (
+                '{"datasets": [{"name": "orders", "source": "ref(\'orders\')"}]}'
+            ),
+        },
+    }
+    found = definitions(catalog, artifact)
+    assert found.semantic_models == {1: "orders"}
+    assert found.dimensions == {(1, "status"): "orders.status"}
 
 
 def test_a_feature_group_that_leaves_the_build_leaves_the_graph() -> None:
     build_graph(Ontology(), wwi_schema(), STORE)
     fake, _ = _published()
     mirror(Project(fake))
-    fake.relations = {
-        name: relation
-        for name, relation in fake.relations.items()
-        if name != "sales_crm_accounts"
-    }
     document = yaml.safe_load(fake.files[GENERATED])
-    document["semantic_models"].remove(_model(document, "sales_crm_accounts"))
-    document["metrics"] = [
-        m for m in document["metrics"] if m["name"] != "account_count"
-    ]
+    document["knowledge"]["datasets"].remove(_dataset(document, "sales_crm_accounts"))
     fake.files[GENERATED] = yaml.safe_dump(document, sort_keys=False)
     fake.compile()
 
@@ -230,7 +364,32 @@ def test_a_feature_group_that_leaves_the_build_leaves_the_graph() -> None:
 
     assert "sales_crm_accounts" not in _semantic_models()
     assert not [key for key in _dimensions() if key[0] == "sales_crm_accounts"]
-    assert "account_count" not in _metrics()
+    assert "sales_crm_accounts.account_count" not in _metrics()
+
+
+def test_the_catalog_of_an_older_build_is_not_mirrored_as_the_new_one() -> None:
+    fake, build = _published()
+    # Build ids say nothing of order: a compile can reuse an earlier build.
+    for told in (build + 1, build - 1):
+        with pytest.raises(NotServedYet):
+            mirror(Project(fake), told)
+
+    written: list[str] = []
+
+    @contextmanager
+    def write() -> Iterator[None]:
+        written.append("write")
+        yield
+
+    watch = SemanticWatch(lambda: Project(fake), write, seconds=0)
+    newer = fake.compile()
+    catalog = fake.catalog
+    fake.catalog = lambda **_: {**catalog(), "buildId": build}  # type: ignore[method-assign]
+    assert watch.check() == []
+    # The next look tries the same build again.
+    fake.catalog = catalog  # type: ignore[method-assign]
+    assert watch.check()[0].startswith(f"mirrored build {newer.id}")
+    assert written == ["write", "write"]
 
 
 def test_the_app_mirrors_a_new_served_build_in_one_generation(app_graph: Any) -> None:
@@ -248,13 +407,18 @@ def test_the_app_mirrors_a_new_served_build_in_one_generation(app_graph: Any) ->
     assert line.startswith(f"mirrored build {build}: ")
     assert history.head(store).generation == seeded + 1
     with context.reading(app_graph.service):
-        assert "revenue" in _metrics()
-    # The same build again is not even looked at; a new build with the same
-    # artifact is looked at and writes nothing.
+        assert REVENUE in _metrics()
+    # The same build again is not even looked at; a new build that defines
+    # the same is looked at and writes only its id.
     assert watch.check() == []
-    fake.compile()
+    with context.reading(app_graph.service):
+        before = _metrics()
+    again = fake.compile()
     assert watch.check()[0].endswith("the graph mirrors it already")
-    assert history.head(store).generation == seeded + 1
+    assert history.head(store).generation == seeded + 2
+    with context.reading(app_graph.service):
+        assert _metrics() == before
+        assert dal_metrics.semantic_mirror_state()["build_id"] == again.id
 
 
 def test_the_app_tries_again_when_the_project_cannot_be_read() -> None:
@@ -291,8 +455,8 @@ def test_a_new_project_with_only_its_empty_build_is_logged_once_without_a_traceb
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Finding F6: the backend compiles a project when it is created, so its
-    first build is INVALID with EMPTY until the models are saved."""
-    fake = _without_a_valid_build("EMPTY")
+    first build is INVALID without definitions until the first is saved."""
+    fake = _without_a_valid_build("NO_DEFINITIONS")
     watch = SemanticWatch(lambda: Project(fake), lambda: None, seconds=0)
 
     with caplog.at_level(logging.DEBUG, logger="auto_ontology.hopsworks"):
@@ -306,7 +470,7 @@ def test_a_new_project_with_only_its_empty_build_is_logged_once_without_a_traceb
 def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    fake = _without_a_valid_build("UNKNOWN_DIMENSION")
+    fake = _without_a_valid_build("EXPR")
     watch = SemanticWatch(lambda: Project(fake), lambda: None, seconds=0)
 
     with caplog.at_level(logging.INFO, logger="auto_ontology.hopsworks"):
@@ -316,25 +480,10 @@ def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
     assert record.levelno == logging.ERROR and record.exc_info is not None
 
 
-def test_an_entity_over_a_key_tagged_pii_gets_its_column_dimension() -> None:
-    from auto_ontology.hopsworks.tests.semantic_fakes import serving_wwi
-
-    build_graph(
-        Ontology(), wwi_schema(), STORE, pii=[("sales_customers", "customer_id")]
-    )
-    fake = serving_wwi(relations=relations(wwi_schema()))
-
-    mirror(Project(fake))
-
-    dimensions = _dimensions()
-    assert dimensions[("sales_customers", "customer_id")] == "customer"
-    assert dimensions[("sales_customers", "category")] == "customer__customer_category"
-
-
 def test_a_terms_metrics_and_dimensions_are_those_over_its_tables() -> None:
     """``GET /api/terms/{id}/metrics`` and the Terms list's ``metric_counts``:
     a metric counts for a Term when it reads one of the Term's tables or one
-    of their columns, and a dimension is a column of them with a group-by."""
+    of their columns, and a dimension is a column of them with a field."""
     build_graph(Ontology(), wwi_schema(), STORE)
     fake, _ = _published()
     mirror(Project(fake))
@@ -360,10 +509,10 @@ def test_a_terms_metrics_and_dimensions_are_those_over_its_tables() -> None:
 
     found = dal_metrics.fetch_term_metrics(lines["id"])
 
-    assert "revenue" in reading
+    assert REVENUE in reading
     assert [m["name"] for m in found["metrics"]] == reading
-    revenue = next(m for m in found["metrics"] if m["name"] == "revenue")
-    assert (revenue["type"], revenue["origin"]) == ("simple", "generated")
+    revenue = next(m for m in found["metrics"] if m["name"] == REVENUE)
+    assert (revenue["type"], revenue["origin"]) == ("aggregate", "generated")
     assert {(d["column_name"], d["dimension"]) for d in found["dimensions"]} == {
         (column, dimension)
         for (table, column), dimension in _dimensions().items()
@@ -401,86 +550,39 @@ def test_a_build_published_while_a_job_holds_the_writer_is_logged_without_a_trac
     assert f"build {build} waits for the writer" in found[0].getMessage()
 
 
-def test_what_each_unfiltered_simple_metric_computes_is_read_from_the_artifact() -> (
-    None
-):
-    """A drafted metric is refused when a served one computes it already:
-    a generated metric through its measure, a drafted one inline, either
-    spelled with other spaces, quotes or case; a filtered one computes
-    something else."""
-    generated = {
-        "semantic_models": [
-            {
-                "name": "sales_order_lines",
-                "measures": [
-                    {
-                        "name": "line_amount",
-                        "agg": "sum",
-                        "expr": "quantity * unit_price",
-                    },
-                    {
-                        "name": "order_line_count",
-                        "agg": "count_distinct",
-                        "expr": "order_line_id",
-                    },
-                ],
-            }
-        ],
-        "metrics": [
-            {
-                "name": "total_line_amount",
-                "type": "simple",
-                "type_params": {"measure": "line_amount"},
-            },
-            {
-                "name": "big_lines",
-                "type": "simple",
-                "type_params": {"measure": "order_line_count"},
-                "filter": "{{ Dimension('order_line__quantity') }} > 10",
-            },
-        ],
-    }
-    drafted = {
-        "metrics": [
-            {
-                "name": "delivered_share",
-                "type": "simple",
-                "type_params": {
-                    "expr": "CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END",
-                    "metric_aggregation_params": {
-                        "semantic_model": "sales_orders",
-                        "agg": "average",
-                    },
-                },
-            }
-        ]
-    }
-    artifact = {
-        "format": "DBT",
-        "files": [
-            {"path": "models/generated.yml", "content": yaml.safe_dump(generated)},
-            {
-                "path": "models/drafted/delivered_share.yml",
-                "content": yaml.safe_dump(drafted),
-            },
-        ],
-    }
+def test_what_each_metric_of_one_aggregate_computes_is_read_from_the_catalog() -> None:
+    """A drafted metric is refused when a served one computes it already,
+    spelled with other spaces, quotes or case; a filtered one, or one over
+    other metrics, computes something else."""
+    fake = serving_wwi(
+        files={
+            "models/mine.yml": (
+                "knowledge:\n  datasets:\n    - name: sales_orders\n"
+                "      calculations:\n"
+                "        - {name: done, expr: \"COUNT(*) FILTER (WHERE status = 'x')\"}\n"
+                "        - {name: placed, expr: COUNT(*)}\n"
+            )
+        }
+    )
+    computed = semantic_mirror.computed_metrics(Project(fake).catalog())
 
-    computed = semantic_mirror.computed_metrics(artifact)
-
-    assert computed == {
-        ("sales_order_lines", "sum", "quantity*unit_price"): "total_line_amount",
-        (
-            "sales_orders",
-            "average",
-            "casewhenstatus='delivered'then1else0end",
-        ): "delivered_share",
+    of = semantic_mirror.computation
+    assert {
+        key: name for key, name in computed.items() if key[0].startswith("sales_order")
+    } == {
+        of("sales_orders", "count_distinct", "order_id"): "sales_orders.order_count",
+        of("sales_orders", "count", "*"): "sales_orders.placed",
+        of(
+            "sales_order_lines", "count_distinct", "order_line_id"
+        ): "sales_order_lines.order_line_count",
+        of("sales_order_lines", "sum", "quantity * unit_price"): REVENUE,
+        of("sales_order_lines", "sum", "quantity"): "sales_order_lines.units",
     }
     assert (
         computed[
             semantic_mirror.computation(
-                "Sales_Order_Lines", "SUM", '"quantity" *unit_price'
+                "Sales_Order_Lines", "SUM", '(UNIT_PRICE *"quantity")'
             )
         ]
-        == "total_line_amount"
+        == REVENUE
     )

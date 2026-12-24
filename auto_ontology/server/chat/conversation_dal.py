@@ -38,6 +38,7 @@ from sqlalchemy import select
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store, write_transaction
 from auto_ontology.dal.types import new_id, utcnow
+from auto_ontology.hopsworks.semantic_project import QueryRequest
 from auto_ontology.infra import chat_files
 from auto_ontology.retrieval.visualization.chart_specs import shown_rows
 from auto_ontology.server.chat.helpers import chart_in
@@ -162,7 +163,7 @@ def _shown(row: Mapping[str, Any], semantic_query: Any) -> ShownResult | None:
     if row["role"] != "assistant" or row.get("semantic_query"):
         return None
     request = (semantic_query or {}).get("request") or {}
-    columns = [*(request.get("group_by") or ()), *(request.get("metrics") or ())]
+    columns = QueryRequest.from_record(request).columns()
     if row["sql_response"]:
         try:
             rows = json.loads(row["sql_response"])
@@ -190,13 +191,14 @@ def _shown(row: Mapping[str, Any], semantic_query: Any) -> ShownResult | None:
 
 
 def _request_of(semantic_query: Any) -> dict[str, Any] | None:
-    """What a turn's semantic query, or its graph query, asked, without what
-    the gateway said of the run."""
+    """What a turn's semantic query, or its graph query, asked, and whether
+    its rows were only a part of the result, without what else the gateway
+    said of the run."""
     if not isinstance(semantic_query, dict):
         return None
     kept = {
         key: semantic_query.get(key)
-        for key in ("kind", "request", "graph", "missing", "refers_to")
+        for key in ("kind", "request", "graph", "missing", "refers_to", "cut")
         if semantic_query.get(key) is not None
     }
     return kept or None

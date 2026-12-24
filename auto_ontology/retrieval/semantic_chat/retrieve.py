@@ -6,7 +6,7 @@
 Terms, column attributes and saved questions by meaning (the vectors) and
 by name (the graph's names and the gateway's metric listing), widened one
 hop through the mirror of the served build: a Term to its tables, an
-attribute to its column's group-by, a table to the metrics that read it.
+attribute to its column's field, a table to the metrics that read it.
 
 Everything here reads the bound graph, the vectors and the names the gateway
 listed; nothing reads a source.
@@ -63,9 +63,10 @@ NameSearch = Callable[[Sequence[str], set[str]], Sequence[Mapping[str, Any]]]
 class Retrieved:
     """What the strong model is shown of the ontology for one question."""
 
-    #: Candidate metric names, the most likely first.
+    #: Candidate metrics, ``<table>.<field>``, the most likely first.
     metrics: list[str] = field(default_factory=list)
-    #: Group-bys over the columns the question reaches, from the mirror.
+    #: The fields over the columns the question reaches, from the mirror,
+    #: each ``<dataset>.<column>``.
     dimensions: list[str] = field(default_factory=list)
     #: Tables reached, as :func:`~auto_ontology.dal.metrics.fetch_semantic_context` gives them.
     tables: list[dict[str, Any]] = field(default_factory=list)
@@ -151,7 +152,14 @@ def saved_questions(ids: Sequence[str]) -> list[dict[str, Any]]:
                 "question": query.get("question") or row["name"],
                 "query": {
                     key: query.get(key)
-                    for key in ("metrics", "group_by", "where", "order_by", "limit")
+                    for key in (
+                        "table",
+                        "metrics",
+                        "group_by",
+                        "where",
+                        "order_by",
+                        "limit",
+                    )
                     if query.get(key)
                 },
             }
@@ -174,7 +182,7 @@ class Retriever:
         self,
         question: str,
         metrics: Sequence[GatewayMetric],
-        anchor_dimensions: Sequence[str] = (),
+        anchor_fields: Sequence[str] = (),
     ) -> Retrieved:
         """What ``question`` reaches. A failed search by meaning or by name
         is said in ``skipped`` and the other goes on; a graph that is not
@@ -226,7 +234,7 @@ class Retriever:
         out.tables = context["tables"]
         out.terms = context["terms"]
         dimensions = [
-            *anchor_dimensions,
+            *anchor_fields,
             *context["attribute_dimensions"].values(),
             *(
                 column["dimension"]

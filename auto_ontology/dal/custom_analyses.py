@@ -176,7 +176,12 @@ def custom_analysis_exists(database_name: str | None = None) -> bool:
 
 
 def _semantic_query_text(query: Mapping[str, Any]) -> str:
+    """A suggestion's query as text: its MetricFlow SQL, else its parts."""
+    if query.get("sql"):
+        return " ".join(str(query["sql"]).split())
     text = "metrics " + ", ".join(query.get("metrics") or [])
+    if query.get("table"):
+        text += f" of {query['table']}"
     if query.get("group_by"):
         text += " by " + ", ".join(query["group_by"])
     if query.get("where"):

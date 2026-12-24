@@ -95,7 +95,8 @@ export type ColumnAttribute = {
 	certified: boolean;
 } & GlossaryActivity;
 
-export type MetricType = 'simple' | 'ratio' | 'derived' | 'cumulative' | 'conversion';
+/** `derived` for a metric whose expression reads other metrics, `aggregate` otherwise. */
+export type MetricType = 'aggregate' | 'derived';
 
 /** How a metric entered the semantic layer. */
 export type MetricOrigin = 'generated' | 'drafted' | 'authored';
@@ -103,6 +104,7 @@ export type MetricOrigin = 'generated' | 'drafted' | 'authored';
 /** A metric of the semantic project that reads one of a Term's tables. */
 export type TermMetric = {
 	id: string;
+	/** `<table>.<field>`, such as `sales_orders.order_count`. */
 	name: string;
 	label: string | null;
 	description: string | null;
@@ -110,13 +112,13 @@ export type TermMetric = {
 	origin: MetricOrigin | null;
 };
 
-/** A column of a Term's tables and the semantic layer's group-by over it. */
+/** A column of a Term's tables and the semantic layer's field over it. */
 export type TermDimension = {
 	column_id: string;
 	column_name: string;
 	table_id: string;
 	table_name: string;
-	/** Such as `order__status`. */
+	/** `<dataset>.<field>`, such as `sales_orders.status`. */
 	dimension: string;
 };
 
