@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from auto_ontology.graph import reader
 from auto_ontology.hopsworks.identity import app_owner
 from auto_ontology.server import graph_binding
-from auto_ontology.server.authz import current_caller
+from auto_ontology.server.authz import by_agent, current_caller
 from auto_ontology.server.graph import query as cypher_query
 from auto_ontology.store import history, manifest
 from auto_ontology.store.allowlist import ALLOWLIST
@@ -230,6 +230,12 @@ def _is_owner(request: Request) -> bool:
     return owner is not None and current_caller(request).username == owner
 
 
+def _reads_graph(request: Request) -> bool:
+    """Whether the caller's statements may read the served graph: the
+    system's owner's, and those the chat agent runs for a member."""
+    return _is_owner(request) or by_agent(request)
+
+
 def _copies(request: Request) -> cypher_query.CopyReaders:
     state = request.app.state
     with _copies_made:
@@ -286,7 +292,8 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     The system's owner reads the generation the app serves (``graph``) or
     the project's copy (``copy``), by default the first; a Data owner who
     is not, the project's copy, which leaves out what an Observer may not
-    see.
+    see. The system's chat agent reads both as the owner does, for any
+    member who may chat.
     Nothing is written: both are opened read-only, and relate refuses a
     statement that writes.
 
@@ -324,9 +331,9 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     graph.
     """
     store = body.store or (
-        cypher_query.GRAPH if _is_owner(request) else cypher_query.COPY
+        cypher_query.GRAPH if _reads_graph(request) else cypher_query.COPY
     )
-    if store == cypher_query.GRAPH and not _is_owner(request):
+    if store == cypher_query.GRAPH and not _reads_graph(request):
         raise HTTPException(
             status_code=403,
             detail=(

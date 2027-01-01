@@ -10,6 +10,7 @@ const LABEL: Record<KindFilter, TextKey> = {
 	[KindFilter.All]: 'documents.kindFilter.all',
 	[KindFilter.Glossary]: 'documents.kind.glossary',
 	[KindFilter.Guide]: 'documents.kind.guide',
+	[KindFilter.Policy]: 'documents.kind.policy',
 	[KindFilter.Other]: 'documents.kind.other',
 };
 
@@ -18,7 +19,7 @@ type KindFilterControlProps = {
 	onChange: (filter: KindFilter) => void;
 };
 
-/** All, Glossary, Guide or Other: which documents the views beside it show. */
+/** All, Glossary, Guide, Policy or Other: which documents the views beside it show. */
 export const KindFilterControl = ({ value, onChange }: KindFilterControlProps) => (
 	<div
 		role="group"

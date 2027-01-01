@@ -19,6 +19,9 @@ const ChatPage = lazy(() =>
 const AnswerView = lazy(() =>
 	import('@/components/chatPage/AnswerView').then((m) => ({ default: m.AnswerView })),
 );
+const ChangeView = lazy(() =>
+	import('@/components/chatPage/ChangeView').then((m) => ({ default: m.ChangeView })),
+);
 const DashboardView = lazy(() =>
 	import('@/components/dashboardPage/DashboardView').then((m) => ({ default: m.DashboardView })),
 );
@@ -82,6 +85,11 @@ const LanguageSettingsPage = lazy(() =>
 		default: m.LanguageSettingsPage,
 	})),
 );
+const ContextSettingsPage = lazy(() =>
+	import('@/pages/settings/context/ContextSettingsPage').then((m) => ({
+		default: m.ContextSettingsPage,
+	})),
+);
 const CypherSettingsPage = lazy(() =>
 	import('@/pages/settings/cypher/CypherSettingsPage').then((m) => ({
 		default: m.CypherSettingsPage,
@@ -89,12 +97,13 @@ const CypherSettingsPage = lazy(() =>
 );
 
 /**
- * The settings are an admin's, and Cypher its holders'. A member with
- * neither lands on Data > Documents, which this index once opened.
+ * The settings are an admin's, Context an editor's and Cypher its holders'.
+ * A member with none lands on Data > Documents, which this index once opened.
  */
 export const SettingsIndex = () => {
 	const { isAdmin, can } = useMe();
 	if (isAdmin) return <Navigate to="sources" replace />;
+	if (can(Permission.CatalogEdit)) return <Navigate to="context" replace />;
 	if (can(Permission.CypherQuery)) return <Navigate to="cypher" replace />;
 	return <Navigate to={DOCUMENTS_VIEW} replace />;
 };
@@ -220,6 +229,14 @@ export const router = createHashRouter([
 							{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
 							{ path: 'language', element: admin(<LanguageSettingsPage />) },
 							{
+								path: 'context',
+								element: (
+									<RequirePermission permission={Permission.CatalogEdit}>
+										<ContextSettingsPage />
+									</RequirePermission>
+								),
+							},
+							{
 								path: 'cypher',
 								element: (
 									<RequirePermission permission={Permission.CypherQuery}>
@@ -240,6 +257,16 @@ export const router = createHashRouter([
 		element: (
 			<Suspense fallback={null}>
 				<AnswerView />
+			</Suspense>
+		),
+	},
+	{
+		// Outside the shell too: that page frames it as the dialog under a proposal.
+		// No guard here: outside the shell the role is not known yet, and the server decides.
+		path: 'change/:changeId',
+		element: (
+			<Suspense fallback={null}>
+				<ChangeView />
 			</Suspense>
 		),
 	},

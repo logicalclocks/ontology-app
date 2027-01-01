@@ -12,6 +12,8 @@ export enum ReviewState {
 export enum DocumentKind {
 	Glossary = 'glossary',
 	Guide = 'guide',
+	/** Read as a guide; its business rules bind every answer the chat agent gives (HWORKS-3744). */
+	Policy = 'policy',
 	Other = 'other',
 }
 
@@ -20,6 +22,7 @@ export enum DocumentClass {
 	Glossary = 'glossary',
 	Guide = 'guide',
 	Both = 'both',
+	Policy = 'policy',
 	Other = 'other',
 }
 
@@ -71,6 +74,7 @@ export enum KindFilter {
 	All = 'all',
 	Glossary = 'glossary',
 	Guide = 'guide',
+	Policy = 'policy',
 	Other = 'other',
 }
 

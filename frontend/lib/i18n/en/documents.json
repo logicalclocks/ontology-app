@@ -56,6 +56,7 @@
 	"documents.class.glossary": "Glossary",
 	"documents.class.guide": "Guide or processes",
 	"documents.class.other": "Other",
+	"documents.class.policy": "Policy: rules every answer of the chat agent follows",
 	"documents.count.bytes": {
 		"one": "{count} byte",
 		"other": "{count} bytes"
@@ -270,6 +271,7 @@
 	"documents.kind.glossary": "Glossary",
 	"documents.kind.guide": "Guide",
 	"documents.kind.other": "Other",
+	"documents.kind.policy": "Policy",
 	"documents.kindFilter.all": "All",
 	"documents.kindFilter.label": "Show the documents read as",
 	"documents.orphans.help": "The next documents run takes these out of the search and the ontology. Of a deleted file, what its deletion kept stays.",

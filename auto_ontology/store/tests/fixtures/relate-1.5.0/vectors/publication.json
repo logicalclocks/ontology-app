@@ -1,0 +1,68 @@
+{
+ "checkpoint_id": "0f9e8d7c6b5a49382716051f2e3d4c5b",
+ "counts": {
+  "node_count": 25,
+  "nodes": {
+   "Vector": 24,
+   "VectorStore": 1
+  },
+  "relationship_count": 0,
+  "relationships": {}
+ },
+ "epoch": 0,
+ "files": [
+  {
+   "length": 20,
+   "name": ".relate.lock",
+   "sha256": "167cc5ba1bc3047da09af0f2bb3ea27ed95bc577baf098e17d3390dc621b9b44"
+  },
+  {
+   "length": 0,
+   "name": ".relate.writer",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "length": 244,
+   "name": ".relate/schema/schema.cypher",
+   "sha256": "258cbf129b32da90e957afffbab6ad99598c703cfc093de64cd85416e6830756"
+  },
+  {
+   "length": 2449,
+   "name": "manifest.json",
+   "sha256": "374c8b9a8929a604817f9bd7f637a1d448a6583b0ed7d34cbb19dc84959ee8b9"
+  },
+  {
+   "length": 13359,
+   "name": "nodes/0-262144-e0522593d9e92c9a492562a835772aec.parquet",
+   "sha256": "146e117783de291f2819089a347fa54e1a9dc1766c54ad17cd725f30c1a9aca5"
+  },
+  {
+   "length": 19,
+   "name": "wal/.relate.lock",
+   "sha256": "6f7155048af421128af9b3f26f2a5de1f72901e7a15303d08f2eb7ca2de5f74a"
+  },
+  {
+   "length": 0,
+   "name": "wal/.relate.writer",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "length": 8,
+   "name": "wal/00000002.log",
+   "sha256": "065f292f6d94c928a96eadf2344ab9fa3c2a43f1d69af2541001e60d7da2a9c6"
+  }
+ ],
+ "generation": 2,
+ "manifest_version": 1,
+ "model": 1,
+ "operation_id": "wwi-ingest",
+ "origin": null,
+ "parent_id": "vectors-first-start",
+ "policy_version": null,
+ "published_at": "2026-11-30T09:00:00+00:00",
+ "publisher": "ingest#1@wwi-order-desk",
+ "relate_version": "1.5.0",
+ "store": "vectors",
+ "store_format": 5,
+ "system": "wwi-order-desk"
+}

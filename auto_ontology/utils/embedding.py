@@ -179,7 +179,8 @@ def _new_client(params: EmbedParams, http_client: httpx.Client | None = None) ->
         api_key=params.api_key or "unused",
         max_retries=_REQUEST_RETRIES,
         http_client=http_client,
-        default_headers=headers or None,
+        # As the LLM clients: see llm_invoke.ACCEPT_ENCODING.
+        default_headers={"Accept-Encoding": "gzip"} | headers,
     )
 
 

@@ -52,7 +52,7 @@ def test_first_start_publishes_generation_one_with_a_manifest(
     assert (document.generation, document.parent_id) == (1, row["parent_id"])
     assert document.published_at == row["registered_at"]
     assert document.relate_version == relate.__version__
-    assert document.store_format == 5
+    assert document.store_format == 9
     assert "manifest.json" in {entry.name for entry in document.files}
     assert manifest.MANIFEST_NAME not in {entry.name for entry in document.files}
 

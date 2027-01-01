@@ -84,6 +84,9 @@ Found on relate 1.4.0 while porting the catalog, governance and access groups
 from RonDB. Where a probe of its own shows it, each is so on 1.5.0 too: the
 two constraint conflicts, the `SET` items, the relationship index, the hub
 delete, the labelled end inside `EXISTS` and the projection through `WITH`.
+Probed on 1.7.0: the `id` bound by `UNWIND`, the relationship index and the
+labelled end inside `EXISTS` are still so; the hub delete and the opaque
+`CALL {}` in a plan are not, and are gone from the list.
 
 - With `id` bound by `UNWIND`, `MATCH (z:Zone {id: id})` and
   `MATCH (z:Zone) WHERE z.id = id` use the index only by themselves: beside
@@ -97,14 +100,10 @@ delete, the labelled end inside `EXISTS` and the projection through `WITH`.
   silent no-op.
 - The items of one `SET` all read the state before the clause:
   `SET n.m = 8, n.m2 = n.m` stores the old `m`.
-- `EXPLAIN` shows a `CALL {}` subquery as one opaque operator, so the scan
-  check cannot see inside it; prefer one walk to a union subquery.
+- `EXPLAIN` shows nothing of an `EXISTS`, `COUNT` or `COLLECT` subquery, so
+  the scan check cannot see inside one.
 - A NOT NULL column of the SQL schema becomes an existence constraint in
   your step, and a fixture that makes your nodes must set those properties.
-- Deleting k relationships of one node that has about k of them is
-  quadratic: 0.2 s for 5,000, 3.5 s for 20,000 on 1.5.0 as on 1.4.0,
-  whatever the statement's form. A hub delete (a rule's labels, a big tag)
-  pays it.
 - A labelled far end inside `EXISTS {}` is planned as a scan of that label
   for every row. Start from the small side instead (the tag, the schema).
 - Projecting a node through `WITH n, expr` costs about as much as the scan;

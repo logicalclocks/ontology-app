@@ -923,23 +923,28 @@ class _Processes:
 
     def _decide(self, op: str, operation: ProcessOperation) -> Planned:
         verb = "Certify" if op == "certify" else "Reject"
-        if operation.target in ("role", "system"):
-            kind = _SYSTEM if operation.target == "system" else _ROLE
+        # What is named is meant, and not the process that holds it.
+        target = operation.target or next(
+            (kind for kind in ("rule", "system") if getattr(operation, kind)),
+            "process",
+        )
+        if target in ("role", "system"):
+            kind = _SYSTEM if target == "system" else _ROLE
             row = self.tied(kind, _name_of(kind, operation))
             found = (kind.label, row, f"the {kind.word} {row['name']}")
-        elif operation.target == "rule":
+        elif target == "rule":
             process = self.process(operation.process) if operation.process else None
             rule = self.rule(operation.rule or operation.text, process)
             found = (dal.RULE, rule, f"the rule {_short(rule['text'])!r}")
-        elif operation.target == "step":
+        elif target == "step":
             process = self.process(operation.process)
             step = self.step(process, operation.position, operation.name)
             found = (dal.STEP, step, f"step {step['position']} of {process['name']}")
-        elif operation.target in (None, "process"):
+        elif target == "process":
             process = self.process(operation.process or operation.name)
             found = (dal.PROCESS, process, f"the process {process['name']}")
         else:
-            raise Unresolved(f"The Processes view does not {op} a {operation.target}.")
+            raise Unresolved(f"The Processes view does not {op} a {target}.")
         label, row, name = found
         return Planned(
             op=op,
@@ -1216,8 +1221,9 @@ relation, narrower, broader).
 - certify_all, reject_all: every statement shown that nobody decided.
 - add_term: name, and text, its definition, when the command gives one. \
 rename_term: name, text (its new name). define_term: name, text (its \
-definition, word for word). remove_term: name. A Term not among those shown \
-is named the same way.""",
+definition, word for word). remove_term: name.
+The lines below show only the Terms that have an edge; the others can be named \
+in every operation too.""",
     PROCESSES: """\
 You turn a member's command about business processes into operations. A \
 process has numbered steps, a role performs a step, and business rules belong \
@@ -1268,6 +1274,15 @@ operations, and the fields each uses:
 }
 
 #: What a refusal says the view takes, so that the next command can be one.
+_FIELDS = "The operations, and the fields each uses:\n"
+
+
+def fields(tab: str) -> str:
+    """What each operation of the view ``tab`` takes, as the view's model is
+    told it."""
+    return _RULES[tab].partition(_FIELDS)[2]
+
+
 _TAKES = {
     TAXONOMY: (
         "This view takes: add, rename, define or remove a Term, add or remove "
@@ -1301,7 +1316,9 @@ _TAKES = {
 _COPY = """
 Copy names, numbers and texts from the command as the member wrote them; \
 never invent a name, and leave a field null when the command does not give it. \
-One operation per change: "certify Backorder and Order line" is two.
+One operation per change: "certify Backorder and Order line" is two. The app \
+looks every name up in the whole ontology and says so when it holds none: \
+plan the change of a name that the lines below do not show, never refuse it.
 """
 
 _ASKS = """
@@ -1345,8 +1362,10 @@ earlier commands in this view, oldest first, each with the answer it got, \
 the changes its preview showed and what became of them. Use them only to \
 read what the new command refers to, such as "it", "that step", "the first \
 one", "the same for step 2" or "yes, do it", and write the names, numbers \
-and texts they stand for out in the fields. Never repeat a change of an \
-earlier command unless the new command asks for it."""
+and texts they stand for out in the fields. Never add a change of an \
+earlier command that the new command does not ask for. A command that asks \
+for the same change again, in the same words too, is done like any other: a \
+change that was shown and not applied, cancelled or refused was not made."""
 
 #: What the model is told for each view: its operations, then what a
 #: question, an explanation and anything else get.

@@ -9,8 +9,8 @@ A document's passages are taken in order and packed into sections of up to
 they fit, and the model is called once per section in structured output.
 What it is asked for follows the document's kinds: a glossary gives terms
 (definitions, synonyms, translations as synonyms with their language) and
-acronyms, a guide processes (ordered steps, who performs each, the systems
-it uses) and business rules, and either gives the relations between terms
+acronyms, a guide or a policy processes (ordered steps, who performs each,
+the systems it uses) and business rules, and either gives the relations between terms
 (``IS_A``, ``PART_OF``, ``RELATED_TO`` with its name and cardinality).
 
 Everything is written in the document's own language and words, which the
@@ -46,7 +46,6 @@ from auto_ontology.documents.language import name as language_name
 from auto_ontology.documents.items import (
     CARDINALITIES,
     GLOSSARY,
-    GUIDE,
     RELATED_TO,
     AcronymItem,
     Citation,
@@ -59,6 +58,7 @@ from auto_ontology.documents.items import (
     TermItem,
     defined,
     name_key,
+    reads_as_guide,
 )
 from auto_ontology.documents.store import PassageRow
 from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
@@ -452,7 +452,7 @@ repeats in another language is listed once.
 def prompt(kinds: Sequence[str]) -> tuple[str, type[StrictLLMOutputModel]]:
     """The system prompt and the answer's schema for a document of
     ``kinds``."""
-    glossary, guide = GLOSSARY in kinds, GUIDE in kinds
+    glossary, guide = GLOSSARY in kinds, reads_as_guide(kinds)
     parts = (_GLOSSARY if glossary else "") + (_GUIDE if guide else "")
     schema: type[StrictLLMOutputModel] = (
         BothAnswer if glossary and guide else GuideAnswer if guide else GlossaryAnswer
@@ -656,7 +656,7 @@ def read_answer(
                         _clean(acronym.name), _clean(acronym.expansion), citation
                     )
                 )
-    if GUIDE in kinds:
+    if reads_as_guide(kinds):
         for process in getattr(answer, "processes", []):
             _process(process, check, result)
         for rule in getattr(answer, "rules", []):

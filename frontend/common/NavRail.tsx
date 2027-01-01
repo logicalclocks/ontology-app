@@ -18,7 +18,8 @@ type NavItem = {
 	href: string;
 	labelKey: TextKey;
 	adminOnly?: boolean;
-	permission?: Permission;
+	/** Shown to a member who holds any of them. */
+	permissions?: Permission[];
 };
 
 const navItems: NavItem[] = [
@@ -26,14 +27,14 @@ const navItems: NavItem[] = [
 		icon: IconName.ChatBubble,
 		href: '/chat',
 		labelKey: 'common.nav.chat',
-		permission: Permission.ChatUse,
+		permissions: [Permission.ChatUse],
 	},
 	// Tiles show data, as chat answers do: for the members who may chat.
 	{
 		icon: IconName.Dashboard,
 		href: '/dashboard',
 		labelKey: 'common.nav.dashboard',
-		permission: Permission.ChatUse,
+		permissions: [Permission.ChatUse],
 	},
 	{ icon: IconName.Discovery, href: '/discovery', labelKey: 'common.nav.discovery' },
 	{ icon: IconName.Terms, href: '/terms', labelKey: 'common.nav.terms' },
@@ -46,12 +47,12 @@ const navItems: NavItem[] = [
 		labelKey: 'common.nav.analytics',
 		adminOnly: true,
 	},
-	// A member who is not an admin has only the Cypher tab there, if that.
+	// A member who is not an admin has only the Context and Cypher tabs there, if any.
 	{
 		icon: IconName.Settings,
 		href: '/settings',
 		labelKey: 'common.nav.settings',
-		permission: Permission.CypherQuery,
+		permissions: [Permission.CatalogEdit, Permission.CypherQuery],
 	},
 ];
 
@@ -69,7 +70,9 @@ export const NavRail = () => {
 	const { isAdmin, can } = useMe();
 	const [collapsed, toggle] = useRememberedFlag(COLLAPSED_KEY, () => window.innerWidth < WIDE_PX);
 	const visibleItems = navItems.filter(
-		(item) => (!item.adminOnly || isAdmin) && (item.permission == null || can(item.permission)),
+		(item) =>
+			(!item.adminOnly || isAdmin) &&
+			(item.permissions == null || item.permissions.some((permission) => can(permission))),
 	);
 
 	return (

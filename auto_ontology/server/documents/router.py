@@ -64,8 +64,9 @@ class DocumentCountResponse(BaseModel):
 
 
 class KindsBody(BaseModel):
-    """What a document is: a non-empty list of ``glossary`` and ``guide``,
-    or ``other`` alone, or null for what its ``documents`` entry says."""
+    """What a document is: a non-empty list of ``glossary``, ``guide`` and
+    ``policy``, or ``other`` alone, or null for what its ``documents`` entry
+    says."""
 
     kinds: list[str] | None
 
@@ -230,6 +231,13 @@ def _kinds(
     return list(node.get("kinds") or [])
 
 
+def _given_back(path: str) -> list[str]:
+    """What a document is read as once its kinds are given back to its
+    entry's: the entry's, or what an entry whose kinds say ``auto`` was
+    classified as."""
+    return _kinds({}, path, None, {}, _entries(), entry_kinds.classified())
+
+
 def _app_classification(
     request: dict[str, Any],
     path: str,
@@ -263,10 +271,10 @@ def _state(
     the document; ``removing``
     when no entry covers it any more, or its file is gone, which the next
     run takes out; ``failed`` when it could not be read; ``pending`` while
-    a glossary or guide waits for its statements to be extracted from its
+    a glossary, guide or policy waits for its statements to be extracted from its
     passages as they are now; ``indexed`` otherwise."""
     from auto_ontology.documents.extract import EXTRACTION_VERSION
-    from auto_ontology.documents.items import GLOSSARY, GUIDE
+    from auto_ontology.documents.items import EXTRACTED_KINDS
     from auto_ontology.documents.sources import entry_of
     from auto_ontology.jobs.documents import extraction_key
 
@@ -277,7 +285,7 @@ def _state(
     if row.status != "read":
         return "failed"
     kinds = tuple(kind for kind in row.kinds.split(",") if kind)
-    if not {GLOSSARY, GUIDE} & set(kinds):
+    if not EXTRACTED_KINDS & set(kinds):
         return "indexed"
     if extracted == (extraction_key(row), EXTRACTION_VERSION, kinds):
         return "indexed"
@@ -479,9 +487,17 @@ def ask_for_a_scan(request: Request, document_id: str) -> dict:
     within its page budget, and a page it scanned is never sent again. 404
     for an unknown document; 409 with the reason when no model that reads
     images can be used, when the document has no page left to scan, or when
-    its file is deleted or about to be."""
+    its file is deleted or about to be; 403 for a policy from a member who
+    is not a Data owner, since what a scan reads can change its rules."""
+    from auto_ontology.hopsworks.config import POLICY
+
     store = _store()
     document = _with_a_file(_one(document_id, store, request))
+    if POLICY in document["kinds"] and current_caller(request).role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only a Data owner of the project asks for a scan of a policy",
+        )
     refused = _vision_refusal()
     if refused is not None:
         raise HTTPException(status_code=409, detail=refused)
@@ -507,10 +523,12 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     the app classified the entry as. ``other`` alone has it searched and never
     extracted. The document returned has the kinds the next run reads it
     as. 404 for an unknown document, 409 for one whose file is deleted or
-    about to be, 422 for an empty list, another kind
-    than ``glossary``, ``guide`` and ``other``, or ``other`` beside
-    another."""
-    from auto_ontology.hopsworks.config import DOCUMENT_KINDS, kinds_problem
+    about to be, 422 for an empty list, another kind than ``glossary``,
+    ``guide``, ``policy`` and ``other``, or ``other`` beside another; 403
+    when a member who is not a Data owner makes a document a policy or a
+    policy something else, since a policy's rules bind the chat agent's
+    answers."""
+    from auto_ontology.hopsworks.config import DOCUMENT_KINDS, POLICY, kinds_problem
 
     kinds = body.kinds
     refused = kinds_problem(kinds) if kinds is not None else None
@@ -518,6 +536,15 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
         raise HTTPException(status_code=422, detail=refused)
     store = _store()
     document = _with_a_file(_one(document_id, store, request))
+    after = kinds if kinds is not None else _given_back(document["path"])
+    # Kinds given back that the app has yet to classify may turn out a policy.
+    binding = not after or POLICY in after or POLICY in document["kinds"]
+    if binding and current_caller(request).role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only a Data owner of the project makes a document a policy "
+            "or reads one as something else",
+        )
     ordered = [kind for kind in DOCUMENT_KINDS if kind in (kinds or ())]
     document_requests.set_kinds(
         document_id,
@@ -622,6 +649,17 @@ def list_document_processes(request: Request) -> dict:
 def _decided(request: Request, kind: str, item_id: str, state: str) -> dict:
     if kind not in graph.KINDS:
         raise HTTPException(status_code=422, detail=f"Unknown kind {kind!r}")
+    from auto_ontology.dal import commands as commands_dal
+
+    if (
+        kind == commands_dal.RULE
+        and current_caller(request).role != "admin"
+        and commands_dal.policy_rules([item_id], [])
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only a Data owner of the project decides the rules of a policy",
+        )
     decide = graph.certify if state == "certified" else graph.reject
     try:
         found = decide(

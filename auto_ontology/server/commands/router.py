@@ -535,7 +535,11 @@ def apply_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
     try:
         with graph_binding.writing(request) as write:
             outcome = applying.apply(
-                preview.tab, preview.command, preview.operations, by=member
+                preview.tab,
+                preview.command,
+                preview.operations,
+                by=member,
+                owner=current_caller(request).role == "admin",
             )
             result = {"done": outcome.done, "skipped": outcome.skipped}
             history.begin_applying(
@@ -552,8 +556,9 @@ def apply_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
             history.settle(body.preview, state=state, reason=str(exc), **thread)
         finally:
             previews.finish(body.preview)
+        status = 403 if isinstance(exc, applying.NotOwner) else 422
         raise HTTPException(
-            status_code=422 if refused else 409, detail=str(exc)
+            status_code=status if refused else 409, detail=str(exc)
         ) from exc
     except BaseException:
         _after_a_failed_write(request, previews, body.preview, write, written, thread)

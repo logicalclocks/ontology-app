@@ -9,7 +9,8 @@ relate 1.5.0 renamed the ownership markers of a store directory,
 ``.relate.writer`` (relate PR 1056). It refuses a read-only open of a store
 with the old markers until a writable open has renamed them, which leaves the
 data files as they were and writes relate's own ``manifest.json`` again, and
-relate 1.4.0 then refuses a read-only open of the store.
+relate 1.4.0 then refuses a read-only open of the store. relate 1.7.0 opens
+what 1.5.0 wrote read-only as it is, so nothing is published again for it.
 Every reader of an accepted generation opens it read-only, and a checkpoint is
 never written again under its name, so the writer that finds the head written
 by an older relate publishes it again: a copy, opened writable once and

@@ -23,6 +23,9 @@ import { EmptyStateVariant } from '@/enums/emptyState';
 import { TagItemType } from '@/enums/tags';
 import { ToastVariant } from '@/enums/toast';
 import { DataTree } from './DataTree';
+import { ContextDataView } from './ContextDataView';
+import { DataView } from '@/enums/data';
+import { CONTEXT_VIEW } from '@/lib/data/context-tree';
 import { SinglePageView, type SinglePageFormat } from '@/common/SinglePageView';
 import type { ComposerEditValue } from '@/common/SinglePageComposer';
 import { Toast } from '@/common/Toast';
@@ -46,13 +49,14 @@ import { t } from '@/lib/i18n';
 export type DataWorkspaceViewProps = Record<string, never>;
 
 /**
- * The Data page's two views, as tabs at its head: the catalog, and the
- * documents with how many files are indexed. The link to the documents keeps
- * their kind filter while they are open. The count comes from the list the
- * documents view reads anyway, and on the catalog from a count of its own,
- * so a catalog visit never reads every document.
+ * The Data page's views, as tabs at its head: the catalog, the documents
+ * with how many files are indexed, and the files the chat agent reads as
+ * context. The link to the documents keeps their kind filter while they are
+ * open. The count comes from the list the documents view reads anyway, and
+ * elsewhere from a count of its own, so a visit never reads every document.
  */
-const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindFilter | null }) => {
+const DataTabs = ({ view, kind }: { view: DataView; kind: KindFilter | null }) => {
+	const documentsView = view === DataView.Documents;
 	const documents = useQuery({ ...documentQueries.list(), enabled: documentsView });
 	const counted = useQuery({ ...documentQueries.indexedCount(), enabled: !documentsView });
 	const listed = documents.data != null ? indexedCount(documents.data) : undefined;
@@ -61,7 +65,7 @@ const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindF
 		{
 			label: t('data.tabs.catalog'),
 			href: '/data',
-			selected: !documentsView,
+			selected: view === DataView.Catalog,
 			count: undefined,
 		},
 		{
@@ -69,6 +73,12 @@ const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindF
 			href: documentsHref({ kind }),
 			selected: documentsView,
 			count: indexed,
+		},
+		{
+			label: t('data.tabs.context'),
+			href: CONTEXT_VIEW,
+			selected: view === DataView.Context,
+			count: undefined,
 		},
 	];
 	return (
@@ -158,7 +168,10 @@ export function DataWorkspaceView() {
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
 	const rawFocus = searchParams.get('focus');
-	const documentsView = searchParams.get('view') === 'documents';
+	const view =
+		Object.values(DataView).find((found) => found === searchParams.get('view')) ??
+		DataView.Catalog;
+	const documentsView = view === DataView.Documents;
 	const treeFocusId = rawFocus != null && rawFocus.trim() !== '' ? rawFocus.trim() : null;
 
 	const [databases, setDatabases] = useState<Database[]>([]);
@@ -336,7 +349,9 @@ export function DataWorkspaceView() {
 	useBreadcrumbTrail(
 		documentsView
 			? [{ label: t('data.tabs.documents'), href: DOCUMENTS_VIEW }]
-			: catalogTrail(treeFocusId, treeDatabases),
+			: view === DataView.Context
+				? [{ label: t('data.tabs.context'), href: CONTEXT_VIEW }]
+				: catalogTrail(treeFocusId, treeDatabases),
 	);
 
 	// Merges a patch into the matching catalog node anywhere in the tree and
@@ -450,12 +465,7 @@ export function DataWorkspaceView() {
 			<PageHeader
 				title={t('data.page.title')}
 				icon={IconName.Database}
-				tabs={
-					<DataTabs
-						documentsView={documentsView}
-						kind={kindFilterOf(searchParams.get('kind'))}
-					/>
-				}
+				tabs={<DataTabs view={view} kind={kindFilterOf(searchParams.get('kind'))} />}
 			/>
 			<div className="flex min-h-0 flex-1">{body}</div>
 		</div>
@@ -465,6 +475,14 @@ export function DataWorkspaceView() {
 		return page(
 			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
 				<DocumentsDataView />
+			</main>,
+		);
+	}
+
+	if (view === DataView.Context) {
+		return page(
+			<main className="flex min-w-0 flex-1 flex-col">
+				<ContextDataView />
 			</main>,
 		);
 	}

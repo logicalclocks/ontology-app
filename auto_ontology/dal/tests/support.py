@@ -12,6 +12,7 @@ whole graph (:class:`ProvenanceGate`), and the plans of what a call runs
 from __future__ import annotations
 
 import contextlib
+import re
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -97,16 +98,50 @@ class _Recording:
         return self._job.execute(query, parameters)
 
 
-def _scans(node: dict[str, Any]) -> Iterator[str]:
+#: A variable an operator's details bind: ``(t:Term)``, ``(t)``, ``AS t``,
+#: or an index seek's ``t:Term(id)``.
+_VARIABLE = re.compile(r"\((\w+)[:)]|\bAS (\w+)|\b(\w+):\w+\(")
+_START = re.compile(r"\((\w+)")
+
+
+def _bound_outside(node: dict[str, Any], in_body: bool = False) -> set[str]:
+    """The variables the operators under *node* bind outside every ``CALL``
+    subquery's body."""
+    in_body = in_body or node["body_of"] is not None
+    found = set()
+    if not in_body:
+        details = str(node.get("details") or "")
+        found = {next(filter(None, names)) for names in _VARIABLE.findall(details)}
+    for child in node["children"]:
+        found |= _bound_outside(child, in_body)
+    return found
+
+
+def _scans(
+    node: dict[str, Any], outside: set[str], in_body: bool = False
+) -> Iterator[str]:
     """The operators under *node* that read a whole label, relationship type
     or graph: a ``...Scan``, and an ``Expand`` nothing feeds, which walks
-    every relationship of its type."""
-    children = node.get("children") or []
+    every relationship of its type. The parts of a fused operator are listed
+    under it and feed nothing. In the body of a ``CALL`` subquery an
+    ``Expand`` that starts from a variable bound *outside* it is fed by the
+    import, which the plan does not show."""
+    in_body = in_body or node["body_of"] is not None
+    children = [c for c in node["children"] if c["fused_into"] is None]
     operator = node["operator"]
-    if operator.endswith("Scan") or (operator.startswith("Expand") and not children):
+    start = _START.match(str(node.get("details") or ""))
+    imported = in_body and start is not None and start.group(1) in outside
+    walks = operator.startswith("Expand") and not children and not imported
+    if operator.endswith("Scan") or walks:
         yield f"{operator} {node.get('details') or ''}"
     for child in children:
-        yield from _scans(child)
+        yield from _scans(child, outside, in_body)
+
+
+def plan_scans(root: dict[str, Any]) -> list[str]:
+    """What of the plan under *root* reads a whole label, relationship type
+    or graph (:func:`_scans`)."""
+    return list(_scans(root, _bound_outside(root)))
 
 
 def scans(job: Writer, call: Callable[[], Any]) -> list[str]:
@@ -115,8 +150,9 @@ def scans(job: Writer, call: Callable[[], Any]) -> list[str]:
     label, relationship type or graph.
 
     The plan is relate's ``EXPLAIN``. It shows how each ``MATCH`` finds its
-    nodes and nothing of what a pattern comprehension walks, so an empty
-    answer says the lookups seek, not that the statement is fast.
+    nodes and nothing of what a pattern comprehension or an ``EXISTS``,
+    ``COUNT`` or ``COLLECT`` subquery walks, so an empty answer says the
+    lookups seek, not that the statement is fast.
     """
     recording = _Recording(job)
     with context.job(recording, "ingest"):  # type: ignore[arg-type]
@@ -129,7 +165,8 @@ def scans(job: Writer, call: Callable[[], Any]) -> list[str]:
             )
         )
         found.extend(
-            f"{scan} | {' '.join(query.split())[:120]}" for scan in _scans(plan["root"])
+            f"{scan} | {' '.join(query.split())[:120]}"
+            for scan in plan_scans(plan["root"])
         )
     return found
 

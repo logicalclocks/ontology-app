@@ -511,7 +511,7 @@ def test_a_question_the_documents_answer_gets_numbered_citations(system) -> None
 
     assert ask.schemas == [DocumentPlan]
     assert "document:" in ask.system() and "Passages of the" in ask.prompt()
-    assert "never a document question" in ask.system()
+    assert "never a document or a graph question" in ask.system()
     answer = result(found)
     assert (
         answer["response"] == "A backorder is an order line that waits for stock [1]."

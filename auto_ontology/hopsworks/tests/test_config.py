@@ -423,7 +423,7 @@ def test_documents_entries_say_what_their_files_are() -> None:
     ],
 )
 def test_a_documents_entry_without_its_kinds_names_both(entry: dict) -> None:
-    with pytest.raises(ConfigError, match="glossary, guide, both or other"):
+    with pytest.raises(ConfigError, match="glossary, guide, both, policy or other"):
         parse(_with_documents([entry]))
 
 
@@ -461,7 +461,10 @@ def test_auto_stands_alone_in_an_entry_and_only_there() -> None:
     with pytest.raises(ConfigError, match="auto stands alone"):
         parse(_with_documents([{"path": "Resources/x", "kinds": ["auto", "guide"]}]))
     assert kinds_problem(["auto"], auto=True) is None
-    assert "glossary, guide, both or other" in (kinds_problem(["auto"]) or "")
+    assert "glossary, guide, both, policy or other" in (kinds_problem(["auto"]) or "")
+    assert kinds_problem(["policy"]) is None
+    assert kinds_problem(["glossary", "policy"]) is None
+    assert kinds_problem(["policy", "other"]) is not None
 
 
 def test_an_adopted_semantic_project_names_its_root() -> None:

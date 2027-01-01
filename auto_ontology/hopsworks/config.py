@@ -116,8 +116,10 @@ FEATURE_GROUPS_SCHEMA = "feature_groups"
 SEMANTIC_MODES = ("FOLLOW", "PINNED")
 
 #: What the user says a document is (plan D11): a glossary, a guide (a
-#: how-to or handbook), both, or other, a document only searched.
-DOCUMENT_KINDS = ("glossary", "guide", "other")
+#: how-to or handbook), both, a policy (read as a guide is, its rules binding
+#: the chat agent's answers, HWORKS-3744), or other, a document only searched.
+DOCUMENT_KINDS = ("glossary", "guide", "policy", "other")
+POLICY = "policy"
 OTHER = "other"
 AUTO = "auto"
 #: The kinds of an entry whose documents the app classifies.
@@ -518,7 +520,7 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
 
 def kinds_problem(kinds: Any, *, auto: bool = False) -> str | None:
     """Why ``kinds`` does not say what a document is; ``None`` when it does:
-    a non-empty list of ``glossary`` and ``guide``, or ``other`` alone, or,
+    a non-empty list of ``glossary``, ``guide`` and ``policy``, or ``other`` alone, or,
     with ``auto``, as an entry of ``ontology.yaml`` may say, ``auto``
     alone."""
     if auto and isinstance(kinds, list) and AUTO in kinds:
@@ -531,8 +533,8 @@ def kinds_problem(kinds: Any, *, auto: bool = False) -> str | None:
         or not set(kinds) <= set(DOCUMENT_KINDS)
     ):
         return (
-            "kinds must name what the documents are, glossary, guide, both or "
-            "other, as in kinds: [glossary, guide]"
+            "kinds must name what the documents are, glossary, guide, both, "
+            "policy or other, as in kinds: [glossary, guide]"
         )
     if OTHER in kinds and len(set(kinds)) > 1:
         return "other stands alone: a document is read for terms or only searched"

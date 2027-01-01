@@ -104,6 +104,34 @@ def hierarchy() -> list[dict[str, Any]]:
     return rows
 
 
+def policy_rules(rule_ids: Iterable[str], process_ids: Iterable[str]) -> set[str]:
+    """Of the business rules ``rule_ids`` and the processes ``process_ids``,
+    the ids of those of a document read as a policy, whose rules bind the
+    chat agent's answers (:mod:`auto_ontology.store.outline`), or that an
+    owner asked to have read as one, before the documents job reads it so."""
+    from auto_ontology.dal import document_requests
+
+    found: set[str] = set()
+    pending: list[str] | None = None
+    for label, ids in ((RULE, rule_ids), (PROCESS, process_ids)):
+        listed = sorted(set(ids))
+        if not listed:
+            continue
+        if pending is None:
+            pending = sorted(document_requests.pending_policies())
+        found |= {
+            row["id"]
+            for row in cypher.read(
+                f"UNWIND $ids AS id\nMATCH (n:{label} {{id: id}})\n"
+                "MATCH (d:Document {id: n.document_id})\n"
+                "WHERE 'policy' IN d.kinds OR d.id IN $pending\nRETURN n.id AS id",
+                ids=listed,
+                pending=pending,
+            )
+        }
+    return found
+
+
 def processes() -> list[dict[str, Any]]:
     """Every process: ``id``, ``name``, ``state``, ``document_id`` and its
     ``steps`` by position, each ``id``, ``position``, ``text``, ``state``,
@@ -186,6 +214,15 @@ def rules() -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+def document_paths(ids: Iterable[str]) -> dict[str, str]:
+    """The path of each of the documents ``ids`` the graph holds, by id."""
+    rows = cypher.read(
+        "MATCH (d:Document) WHERE d.id IN $ids RETURN d.id AS id, d.path AS path",
+        ids=sorted(set(ids)),
+    )
+    return {row["id"]: row["path"] for row in rows}
 
 
 def stands(label: str, node_id: str) -> bool:

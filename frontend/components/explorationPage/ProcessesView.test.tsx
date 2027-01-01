@@ -196,7 +196,9 @@ describe('the Processes view', () => {
 		);
 		const process = screen.getByRole('region', { name: 'Process Taking a sales order' });
 		expect(process.textContent).toContain('Certified');
-		expect(within(process).getAllByRole('button', { name: 'Order system' })).toHaveLength(3);
+		expect(
+			within(process).getAllByRole('button', { name: 'Order system Extracted' }),
+		).toHaveLength(3);
 		expect(screen.getByRole('list', { name: 'Business rules' }).textContent).toContain(
 			'An order with status Cancelled is left out of revenue.',
 		);
@@ -204,6 +206,41 @@ describe('the Processes view', () => {
 		const card = screen.getByRole('region', { name: 'Step Taking a sales order, step 2' });
 		expect(card.textContent).toContain('The order system checks the credit limit.');
 		expect(within(card).queryByRole('button', { name: /^Certify/ })).toBeNull();
+	});
+
+	it('marks each step, role and system as certified, to review or rejected', () => {
+		const decided: Record<string, ReviewState> = {
+			s1: ReviewState.Certified,
+			s3: ReviewState.Rejected,
+		};
+		renderInRouter(
+			<ProcessesView
+				processes={[taking]}
+				rules={[cancelled]}
+				graph={null}
+				resolve={(found) => ({ ...found, state: decided[found.id] ?? found.state })}
+				canDecide={false}
+				onDecided={vi.fn()}
+			/>,
+		);
+		const process = screen.getByRole('region', { name: 'Process Taking a sales order' });
+		const card = (text: RegExp) =>
+			within(process).getByRole('button', { name: text }).parentElement as HTMLElement;
+		const first = card(/The salesperson records/);
+		expect(within(first).getByRole('img', { name: 'Certified' })).toBeTruthy();
+		expect(first.className).not.toMatch(/border-dashed|border-dotted/);
+		expect(first.className).toContain('border-input');
+		const second = card(/The order system checks/);
+		expect(within(second).getAllByRole('img', { name: 'Extracted' })).toHaveLength(2);
+		expect(second.className).toContain('border-dashed border-warning');
+		const third = card(/The salesperson adds/);
+		expect(within(third).getByRole('img', { name: 'Rejected' })).toBeTruthy();
+		expect(third.className).toContain('border-dotted');
+		const lane = within(process).getByRole('button', { name: 'Credit controller' });
+		expect(
+			within(lane.parentElement as HTMLElement).getByRole('img', { name: 'Extracted' }),
+		).toBeTruthy();
+		expect(screen.getByRole('list', { name: 'Review state' })).toBeTruthy();
 	});
 
 	it('gives an owner certify and reject, and shows the decision at once', () => {

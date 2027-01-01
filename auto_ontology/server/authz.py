@@ -28,6 +28,9 @@ The system's chat agent asks for a member with its own signature
 and only with a live session the member's chat page had the app make
 (:mod:`auto_ontology.server.agent_chat.turns`): there the member the agent
 names, who must be the session's, is the caller, with their own project role.
+A member who may chat reads the served graph through the agent whatever their
+role (HWORKS-3744): :func:`permissions_for` adds ``cypher:query`` to what they
+hold, for the agent's requests alone.
 
 Every query of the semantic layer runs as the member who asked, with the
 member's token: the one Hopsworks sends with the request in
@@ -72,13 +75,23 @@ logger = logging.getLogger(__name__)
 #: Paths answered without a caller: the readiness and liveness probes.
 OPEN_PATHS = frozenset({"/health", "/api/health", "/api/health/live"})
 
-#: What the system's chat agent may ask for a member: a question, its stop,
-#: and the questions the chat page starts from.
+#: What the system's chat agent may ask for a member: who they are, a
+#: question, its stop, the questions the chat page starts from, and what its
+#: tools read and write. The routes a member confirms its changes on
+#: (``/api/agent/changes``) are the member's own and never go here.
 AGENT_PATHS = frozenset(
     {
+        "/api/me",
         "/api/chat/completions",
         "/api/chat/cancel",
         "/api/custom-analyses/suggestions",
+        "/api/graph/query",
+        "/api/search/global-search",
+        "/api/agent/context",
+        "/api/agent/operations",
+        "/api/agent/semantic",
+        "/api/context",
+        "/api/context/file",
     }
 )
 
@@ -210,6 +223,7 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 status = 403 if "not a member" in str(exc) else 401
                 return JSONResponse({"detail": str(exc)}, status_code=status)
         request.state.caller = caller
+        request.state.by_agent = agent is not None
         request.state.agent_session = (
             _agent_session(request) if agent is not None else None
         )
@@ -233,6 +247,11 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         if strip:
             payload = _strip_sample_values(payload)
         return JSONResponse(payload, status_code=response.status_code, headers=headers)
+
+
+def by_agent(request: Request) -> bool:
+    """Whether the system's chat agent asks, for the member who is the caller."""
+    return getattr(request.state, "by_agent", False)
 
 
 def current_caller(request: Request) -> Caller:
@@ -295,6 +314,15 @@ def permissions_of(caller: Caller) -> list[str]:
     return found
 
 
+def permissions_for(request: Request) -> list[str]:
+    """What the caller holds for this request: :func:`permissions_of`, and
+    ``cypher:query`` when the agent asks for a member who may chat."""
+    found = permissions_of(current_caller(request))
+    if by_agent(request) and "chat:use" in found and "cypher:query" not in found:
+        found.append("cypher:query")
+    return found
+
+
 def has_permission(caller: Caller, permission: str) -> bool:
     return permission in permissions_of(caller)
 
@@ -325,7 +353,7 @@ def authorize(request: Request) -> None:
         if caller.role != "admin":
             raise HTTPException(status_code=403, detail="Admins only")
         return
-    granted = set(permissions_of(caller))
+    granted = set(permissions_for(request))
     missing = sorted(required - granted)
     if missing:
         raise HTTPException(

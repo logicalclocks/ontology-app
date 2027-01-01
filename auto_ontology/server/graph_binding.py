@@ -54,7 +54,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy import func, literal_column, select
 
 from auto_ontology.dal.types import new_id
-from auto_ontology.server.authz import route_key
+from auto_ontology.server.authz import by_agent, route_key
 from auto_ontology.server.owners import enforce_edit_of
 from auto_ontology.store import context
 from auto_ontology.store.errors import (
@@ -366,6 +366,7 @@ def _writing(request: Request, service: GraphService) -> _AsyncBlock:
                 )
             )
         )
+        bound.enter_context(_through_the_agent(request))
 
     async def leave(error: BaseException | None) -> None:
         nonlocal locked
@@ -414,13 +415,29 @@ def writing(request: Request, *, as_app: bool = False) -> Iterator[Write | None]
         return
     writes = _writes(request, service)
     _refuse_if_held(writes)
-    with context.writing(
-        service,
-        new_id(),
-        by=None if as_app else _username(request),
-        vectors=writes.vectors,
-    ) as write:
+    with (
+        context.writing(
+            service,
+            new_id(),
+            by=None if as_app else _username(request),
+            vectors=writes.vectors,
+        ) as write,
+        _through_the_agent(request),
+    ):
         yield write
+
+
+#: ``src_ref`` of what the chat agent writes for a member, ``src`` the
+#: member's own; a write that states its source keeps it.
+AGENT_REF = "chat agent"
+
+
+def _through_the_agent(request: Request) -> AbstractContextManager[None]:
+    if not by_agent(request):
+        return nullcontext()
+    from auto_ontology.store import provenance
+
+    return provenance.source(provenance.Source.PERSON, AGENT_REF)
 
 
 def refuse_if_held(request: Request) -> None:

@@ -1,0 +1,80 @@
+{
+ "checkpoint_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+ "counts": {
+  "node_count": 27,
+  "nodes": {
+   "Column": 16,
+   "Database": 1,
+   "Ontology": 1,
+   "Schema": 1,
+   "Table": 4,
+   "Term": 4
+  },
+  "relationship_count": 25,
+  "relationships": {
+   "CONTAINS": 21,
+   "REPRESENTS": 4
+  }
+ },
+ "epoch": 0,
+ "files": [
+  {
+   "length": 20,
+   "name": ".relate.lock",
+   "sha256": "167cc5ba1bc3047da09af0f2bb3ea27ed95bc577baf098e17d3390dc621b9b44"
+  },
+  {
+   "length": 0,
+   "name": ".relate.writer",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "length": 5259,
+   "name": ".relate/schema/schema.cypher",
+   "sha256": "05e47f1ebd9aaf30c5b6be18f21de2f15f2c06ef94bab4a6564fb6ac0a11b4bc"
+  },
+  {
+   "length": 29864,
+   "name": "manifest.json",
+   "sha256": "d0d657a09ff66f966d11dee5632cbdb7356968a827e26d35276bd6fa57ccaacb"
+  },
+  {
+   "length": 5307,
+   "name": "nodes/0-262144-a441dd371779630f39a0ac605982537e.parquet",
+   "sha256": "8f12175fd72235bceb0dee946966bef200c2253fc3de0b0a0516aa1dae287ab2"
+  },
+  {
+   "length": 2475,
+   "name": "relationships/0-262144-2aebc5dbb84f1242d15094ee79e6685b.parquet",
+   "sha256": "a93b7ce1307ee62f9b403b658397c063967977cc66d487182c97421713fccbdc"
+  },
+  {
+   "length": 19,
+   "name": "wal/.relate.lock",
+   "sha256": "6f7155048af421128af9b3f26f2a5de1f72901e7a15303d08f2eb7ca2de5f74a"
+  },
+  {
+   "length": 0,
+   "name": "wal/.relate.writer",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "length": 8,
+   "name": "wal/00000002.log",
+   "sha256": "065f292f6d94c928a96eadf2344ab9fa3c2a43f1d69af2541001e60d7da2a9c6"
+  }
+ ],
+ "generation": 2,
+ "manifest_version": 1,
+ "model": 3,
+ "operation_id": "wwi-ingest",
+ "origin": null,
+ "parent_id": "graph-first-start",
+ "policy_version": null,
+ "published_at": "2026-11-30T09:00:00+00:00",
+ "publisher": "ingest#1@wwi-order-desk",
+ "relate_version": "1.5.0",
+ "store": "graph",
+ "store_format": 5,
+ "system": "wwi-order-desk"
+}

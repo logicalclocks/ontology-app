@@ -170,6 +170,30 @@ def test_an_editor_certifies_and_rejects_and_a_reader_may_not(client, stated) ->
     assert unknown.status_code == 422
 
 
+def test_only_a_data_owner_decides_a_rule_of_a_policy(client) -> None:
+    rule = "Refunds above 700 need a second signature."
+    cited = Citation("p1", rule)
+    for name, kinds in (("guide.md", ("guide",)), ("policy.md", ("policy",))):
+        path = f"Resources/docs/{name}"
+        info = DocumentInfo(document_id(path), path, name, kinds, "h")
+        extraction = Extraction(rules=[RuleItem(rule, cited)])
+        graph.write_document(build(info, extraction, graph.snapshot()), 1)
+
+    def reject(name: str, who: str) -> int:
+        (rule_item,) = graph.list_items(
+            kinds=["BusinessRule"], document_id=document_id(f"Resources/docs/{name}")
+        )
+        rule_id = rule_item["id"]
+        return client.post(
+            f"/api/documents/items/BusinessRule/{rule_id}/reject",
+            headers=_signed(who),
+        ).status_code
+
+    assert reject("guide.md", EDITOR) == 200
+    assert reject("policy.md", EDITOR) == 403
+    assert reject("policy.md", OWNER) == 200
+
+
 def test_a_rejected_is_a_that_would_close_a_cycle_is_not_certified(
     client, stated
 ) -> None:
@@ -428,6 +452,50 @@ def test_an_editor_changes_a_documents_kinds_and_a_reader_may_not(
 
     back = client.put(path, json={"kinds": None}, headers=_signed(OWNER)).json()
     assert (back["data"]["kinds"], back["data"]["kinds_set_by"]) == (["guide"], None)
+
+
+def test_only_a_data_owner_makes_a_document_a_policy_or_a_policy_else(
+    client, world
+) -> None:
+    from auto_ontology.documents.tests.world import ROOT
+
+    guide = document_id(f"{ROOT}/wwi_order_guide.docx")
+    path = f"/api/documents/{guide}/kinds"
+    policy = {"kinds": ["policy"]}
+    assert client.put(path, json=policy, headers=_signed(EDITOR)).status_code == 403
+
+    assert client.put(path, json=policy, headers=_signed(OWNER)).status_code == 200
+    guide_again = {"kinds": ["guide"]}
+    assert (
+        client.put(path, json=guide_again, headers=_signed(EDITOR)).status_code == 403
+    )
+    assert client.put(path, json=guide_again, headers=_signed(OWNER)).status_code == 200
+
+
+def test_giving_back_kinds_that_make_a_policy_takes_a_data_owner(
+    client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from auto_ontology.documents.tests.world import ROOT
+    from auto_ontology.server.documents import router as documents_router
+
+    guide = document_id(f"{ROOT}/wwi_order_guide.docx")
+    path = f"/api/documents/{guide}/kinds"
+    monkeypatch.setattr(documents_router, "_given_back", lambda path: ["policy"])
+
+    back = {"kinds": None}
+    assert client.put(path, json=back, headers=_signed(EDITOR)).status_code == 403
+    assert client.put(path, json=back, headers=_signed(OWNER)).status_code == 200
+
+
+def test_only_a_data_owner_asks_for_a_scan_of_a_policy(client, world) -> None:
+    from auto_ontology.documents.tests.world import ROOT
+
+    guide = document_id(f"{ROOT}/wwi_order_guide.docx")
+    path = f"/api/documents/{guide}"
+    policy = {"kinds": ["policy"]}
+    assert client.put(f"{path}/kinds", json=policy, headers=_signed(OWNER)).is_success
+
+    assert client.post(f"{path}/scan", headers=_signed(EDITOR)).status_code == 403
 
 
 def test_each_document_says_where_it_is_on_its_way_into_the_ontology(

@@ -13,6 +13,7 @@ decision on it (plan D6) outlives a new version of its document.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from auto_ontology.documents.model import key
@@ -20,6 +21,17 @@ from auto_ontology.pii_detection.text import fold
 
 GLOSSARY = "glossary"
 GUIDE = "guide"
+#: Read as a guide is; its business rules bind every answer of the chat
+#: agent, which reads them in each project copy's policies (HWORKS-3744).
+POLICY = "policy"
+#: The kinds something is extracted from; ``other`` is only searched.
+EXTRACTED_KINDS = frozenset({GLOSSARY, GUIDE, POLICY})
+
+
+def reads_as_guide(kinds: Iterable[str]) -> bool:
+    """Whether a document of ``kinds`` gives processes and business rules."""
+    return bool({GUIDE, POLICY} & set(kinds))
+
 
 #: How a document's term was found to be a Term of the system, in the order
 #: a Term's description prefers its additions (:mod:`.matching`).

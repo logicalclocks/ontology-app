@@ -41,7 +41,7 @@ from auto_ontology.store.project_copy import Allowlist, Condition
 #: manifest: bump it with every change below, or to :data:`_ROWS`'
 #: conditions, so that the copies built before are replaced. Copies named
 #: without one were built under 1.
-POLICY_VERSION = 6
+POLICY_VERSION = 9
 
 _AUDIT = ("created", "modified", "created_by", "modified_by")
 #: What a reader sees of a statement's review (HWORKS-3942 plan D6).
@@ -125,6 +125,8 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
     "Role": ("id", "name", *_REVIEW),
     "System": ("id", "name", *_REVIEW),
     "BusinessRule": ("id", "text", "document_id", *_REVIEW),
+    # /api/context and the copy's own context/ (HWORKS-3744).
+    "ContextFile": ("id", "path", "kind", "body", *_AUDIT),
 }
 
 #: The relationship types a reader's routes walk: 8, and 9 a document gives.
@@ -283,6 +285,7 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                 "Role": {},
                 "System": {},
                 "BusinessRule": {},
+                "ContextFile": {},
             }.items()
         }
     )

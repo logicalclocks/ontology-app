@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""Write two checkpoints as relate-db 1.4.0 left them into
-``auto_ontology/store/tests/fixtures/relate-1.4.0/``: what the upgrade of a
-system built on it is tested on (:mod:`auto_ontology.store.upgrade`).
+"""Write two checkpoints as an older relate-db left them into
+``auto_ontology/store/tests/fixtures/relate-<version>/``: what the upgrade of
+a system built on it is tested on (:mod:`auto_ontology.store.upgrade`), for
+1.4.0, and for 1.5.0, whose checkpoints later relates read as they are.
 
   graph/    the wwi order desk: the graph schema, the sales tables of the
             wwi example and the four Terms its system has
@@ -12,10 +13,11 @@ system built on it is tested on (:mod:`auto_ontology.store.upgrade`).
             fake embedder, built for graph/
 
 Each is a closed relate store with the ``publication.json`` the app built on
-relate 1.4.0 published it with. Run it with relate-db 1.4.0 in place of the
+that relate published it with. Run it with that relate-db in place of the
 locked version; it needs no database:
 
     uv run --with relate-db==1.4.0 python -m dev_tools.relate_1_4_checkpoints
+    uv run --with relate-db==1.5.0 python -m dev_tools.relate_1_4_checkpoints 1.5.0
 
 Run it again when ``GRAPH_MODEL`` or ``VECTORS_MODEL`` changes: the app
 refuses a checkpoint of another model.
@@ -24,6 +26,7 @@ refuses a checkpoint of another model.
 from __future__ import annotations
 
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -41,10 +44,12 @@ from auto_ontology.vectors.store import VectorsStore
 from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "auto_ontology" / "store" / "tests" / "fixtures" / "relate-1.4.0"
+WRITTEN_BY = sys.argv[1] if len(sys.argv) > 1 else "1.4.0"
+OUTPUT = (
+    ROOT / "auto_ontology" / "store" / "tests" / "fixtures" / f"relate-{WRITTEN_BY}"
+)
 
 SYSTEM = "wwi-order-desk"
-WRITTEN_BY = "1.4.0"
 PUBLISHER = "ingest#1@wwi-order-desk"
 PUBLISHED_AT = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 #: The ids the two checkpoints were published under, each at generation 2,

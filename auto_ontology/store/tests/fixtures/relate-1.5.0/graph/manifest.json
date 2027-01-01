@@ -1,0 +1,1444 @@
+{
+  "format_version": 5,
+  "next_node_id": 27,
+  "next_rel_id": 25,
+  "checkpoint_lsn": 100,
+  "commit_ts": 100,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-a441dd371779630f39a0ac605982537e.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 27,
+      "bytes": 5307
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-2aebc5dbb84f1242d15094ee79e6685b.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 25,
+      "bytes": 2475
+    }
+  ],
+  "bytes_per_node": 196.55555555555554,
+  "bytes_per_rel": 99.0,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "account_key",
+      "label": "Account",
+      "property": "id#RANGE#account_key"
+    },
+    {
+      "name": "acronym_id",
+      "label": "Acronym",
+      "property": "id#RANGE#acronym_id"
+    },
+    {
+      "name": "acronym_key",
+      "label": "Acronym",
+      "property": "name#RANGE#acronym_key"
+    },
+    {
+      "name": "acronym_state",
+      "label": "Acronym",
+      "property": "state"
+    },
+    {
+      "name": "business_rule_document",
+      "label": "BusinessRule",
+      "property": "document_id"
+    },
+    {
+      "name": "business_rule_id",
+      "label": "BusinessRule",
+      "property": "id#RANGE#business_rule_id"
+    },
+    {
+      "name": "column_attribute_id",
+      "label": "ColumnAttribute",
+      "property": "id#RANGE#column_attribute_id"
+    },
+    {
+      "name": "column_attribute_key",
+      "label": "ColumnAttribute",
+      "property": "name#RANGE#column_attribute_key"
+    },
+    {
+      "name": "column_attribute_source",
+      "label": "ColumnAttribute",
+      "property": "source"
+    },
+    {
+      "name": "column_attribute_table_id",
+      "label": "ColumnAttribute",
+      "property": "table_id"
+    },
+    {
+      "name": "column_attribute_term_name",
+      "label": "ColumnAttribute",
+      "property": "term_name"
+    },
+    {
+      "name": "column_id",
+      "label": "Column",
+      "property": "id#RANGE#column_id"
+    },
+    {
+      "name": "column_key",
+      "label": "Column",
+      "property": "table_id#RANGE#column_key"
+    },
+    {
+      "name": "context_file_id",
+      "label": "ContextFile",
+      "property": "id#RANGE#context_file_id"
+    },
+    {
+      "name": "context_file_path",
+      "label": "ContextFile",
+      "property": "path#RANGE#context_file_path"
+    },
+    {
+      "name": "custom_analysis_id",
+      "label": "CustomAnalysis",
+      "property": "id#RANGE#custom_analysis_id"
+    },
+    {
+      "name": "custom_analysis_key",
+      "label": "CustomAnalysis",
+      "property": "name#RANGE#custom_analysis_key"
+    },
+    {
+      "name": "custom_analysis_origin",
+      "label": "CustomAnalysis",
+      "property": "origin"
+    },
+    {
+      "name": "database_id",
+      "label": "Database",
+      "property": "id#RANGE#database_id"
+    },
+    {
+      "name": "database_key",
+      "label": "Database",
+      "property": "name#RANGE#database_key"
+    },
+    {
+      "name": "document_id",
+      "label": "Document",
+      "property": "id#RANGE#document_id"
+    },
+    {
+      "name": "metric_id",
+      "label": "Metric",
+      "property": "id#RANGE#metric_id"
+    },
+    {
+      "name": "metric_key",
+      "label": "Metric",
+      "property": "name#RANGE#metric_key"
+    },
+    {
+      "name": "ontology_id",
+      "label": "Ontology",
+      "property": "id#RANGE#ontology_id"
+    },
+    {
+      "name": "process_document",
+      "label": "Process",
+      "property": "document_id"
+    },
+    {
+      "name": "process_id",
+      "label": "Process",
+      "property": "id#RANGE#process_id"
+    },
+    {
+      "name": "process_step_document",
+      "label": "Step",
+      "property": "document_id"
+    },
+    {
+      "name": "process_step_id",
+      "label": "Step",
+      "property": "id#RANGE#process_step_id"
+    },
+    {
+      "name": "role_id",
+      "label": "Role",
+      "property": "id#RANGE#role_id"
+    },
+    {
+      "name": "rule_id",
+      "label": "Rule",
+      "property": "id#RANGE#rule_id"
+    },
+    {
+      "name": "rule_name_key",
+      "label": "Rule",
+      "property": "name_key#RANGE#rule_name_key"
+    },
+    {
+      "name": "schema_id",
+      "label": "Schema",
+      "property": "id#RANGE#schema_id"
+    },
+    {
+      "name": "schema_key",
+      "label": "Schema",
+      "property": "database_id#RANGE#schema_key"
+    },
+    {
+      "name": "system_id",
+      "label": "System",
+      "property": "id#RANGE#system_id"
+    },
+    {
+      "name": "table_feature_group",
+      "label": "Table",
+      "property": "feature_group"
+    },
+    {
+      "name": "table_feature_group_id",
+      "label": "Table",
+      "property": "feature_group_id"
+    },
+    {
+      "name": "table_id",
+      "label": "Table",
+      "property": "id#RANGE#table_id"
+    },
+    {
+      "name": "table_key",
+      "label": "Table",
+      "property": "schema_id#RANGE#table_key"
+    },
+    {
+      "name": "table_name_lower",
+      "label": "Table",
+      "property": "name_lower"
+    },
+    {
+      "name": "table_semantic_model",
+      "label": "Table",
+      "property": "semantic_model"
+    },
+    {
+      "name": "tag_id",
+      "label": "Tag",
+      "property": "id#RANGE#tag_id"
+    },
+    {
+      "name": "tag_name_key",
+      "label": "Tag",
+      "property": "name_key#RANGE#tag_name_key"
+    },
+    {
+      "name": "term_family_id",
+      "label": "TermFamily",
+      "property": "id#RANGE#term_family_id"
+    },
+    {
+      "name": "term_family_key",
+      "label": "TermFamily",
+      "property": "schema_id#RANGE#term_family_key"
+    },
+    {
+      "name": "term_id",
+      "label": "Term",
+      "property": "id#RANGE#term_id"
+    },
+    {
+      "name": "term_key",
+      "label": "Term",
+      "property": "name#RANGE#term_key"
+    },
+    {
+      "name": "term_source",
+      "label": "Term",
+      "property": "source"
+    },
+    {
+      "name": "term_state",
+      "label": "Term",
+      "property": "state"
+    },
+    {
+      "name": "user_group_id",
+      "label": "Group",
+      "property": "id#RANGE#user_group_id"
+    },
+    {
+      "name": "user_group_key",
+      "label": "Group",
+      "property": "name_key#RANGE#user_group_key"
+    },
+    {
+      "name": "zone_id",
+      "label": "Zone",
+      "property": "id#RANGE#zone_id"
+    },
+    {
+      "name": "zone_name_key",
+      "label": "Zone",
+      "property": "name_key"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "account_key",
+      "relationship": false,
+      "label": "Account",
+      "properties": [
+        "id"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "acronym_created_at",
+      "relationship": false,
+      "label": "Acronym",
+      "properties": [
+        "created_at"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "acronym_description",
+      "relationship": false,
+      "label": "Acronym",
+      "properties": [
+        "description"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "acronym_id",
+      "relationship": false,
+      "label": "Acronym",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "acronym_key",
+      "relationship": false,
+      "label": "Acronym",
+      "properties": [
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "acronym_updated_at",
+      "relationship": false,
+      "label": "Acronym",
+      "properties": [
+        "updated_at"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "business_rule_id",
+      "relationship": false,
+      "label": "BusinessRule",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "column_attribute_id",
+      "relationship": false,
+      "label": "ColumnAttribute",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "column_attribute_key",
+      "relationship": false,
+      "label": "ColumnAttribute",
+      "properties": [
+        "name",
+        "source_column",
+        "term_name",
+        "table_id",
+        "source"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "column_id",
+      "relationship": false,
+      "label": "Column",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "column_key",
+      "relationship": false,
+      "label": "Column",
+      "properties": [
+        "table_id",
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "context_file_id",
+      "relationship": false,
+      "label": "ContextFile",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "context_file_path",
+      "relationship": false,
+      "label": "ContextFile",
+      "properties": [
+        "path"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "custom_analysis_id",
+      "relationship": false,
+      "label": "CustomAnalysis",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "custom_analysis_key",
+      "relationship": false,
+      "label": "CustomAnalysis",
+      "properties": [
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "custom_analysis_origin_set",
+      "relationship": false,
+      "label": "CustomAnalysis",
+      "properties": [
+        "origin"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "custom_analysis_state_set",
+      "relationship": false,
+      "label": "CustomAnalysis",
+      "properties": [
+        "state"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "database_id",
+      "relationship": false,
+      "label": "Database",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "database_key",
+      "relationship": false,
+      "label": "Database",
+      "properties": [
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "document_id",
+      "relationship": false,
+      "label": "Document",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "metric_id",
+      "relationship": false,
+      "label": "Metric",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "metric_key",
+      "relationship": false,
+      "label": "Metric",
+      "properties": [
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "ontology_id",
+      "relationship": false,
+      "label": "Ontology",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "process_id",
+      "relationship": false,
+      "label": "Process",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "process_step_id",
+      "relationship": false,
+      "label": "Step",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "role_id",
+      "relationship": false,
+      "label": "Role",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "rule_id",
+      "relationship": false,
+      "label": "Rule",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "rule_name_key",
+      "relationship": false,
+      "label": "Rule",
+      "properties": [
+        "name_key"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "schema_id",
+      "relationship": false,
+      "label": "Schema",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "schema_key",
+      "relationship": false,
+      "label": "Schema",
+      "properties": [
+        "database_id",
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "system_id",
+      "relationship": false,
+      "label": "System",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "table_id",
+      "relationship": false,
+      "label": "Table",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "table_key",
+      "relationship": false,
+      "label": "Table",
+      "properties": [
+        "schema_id",
+        "name"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "tag_id",
+      "relationship": false,
+      "label": "Tag",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "tag_name_key",
+      "relationship": false,
+      "label": "Tag",
+      "properties": [
+        "name_key"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "term_family_id",
+      "relationship": false,
+      "label": "TermFamily",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "term_family_key",
+      "relationship": false,
+      "label": "TermFamily",
+      "properties": [
+        "schema_id",
+        "prefix"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "term_id",
+      "relationship": false,
+      "label": "Term",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "term_key",
+      "relationship": false,
+      "label": "Term",
+      "properties": [
+        "name",
+        "source"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "user_group_color",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "color"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "user_group_created",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "created"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "user_group_id",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "user_group_key",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "name_key"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "user_group_name",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "name"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "user_group_role",
+      "relationship": false,
+      "label": "Group",
+      "properties": [
+        "role"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "zone_enabled",
+      "relationship": false,
+      "label": "Zone",
+      "properties": [
+        "enabled"
+      ],
+      "kind": "exists",
+      "property_type": null
+    },
+    {
+      "name": "zone_id",
+      "relationship": false,
+      "label": "Zone",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "zone_name",
+      "relationship": false,
+      "label": "Zone",
+      "properties": [
+        "name"
+      ],
+      "kind": "exists",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "account_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Account"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "acronym_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Acronym"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "acronym_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Acronym"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "acronym_state": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Acronym"
+        ],
+        "properties": [
+          "state"
+        ],
+        "with_properties": []
+      },
+      "business_rule_document": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "BusinessRule"
+        ],
+        "properties": [
+          "document_id"
+        ],
+        "with_properties": []
+      },
+      "business_rule_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "BusinessRule"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "column_attribute_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ColumnAttribute"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "column_attribute_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ColumnAttribute"
+        ],
+        "properties": [
+          "name",
+          "source_column",
+          "term_name",
+          "table_id",
+          "source"
+        ],
+        "with_properties": []
+      },
+      "column_attribute_source": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ColumnAttribute"
+        ],
+        "properties": [
+          "source"
+        ],
+        "with_properties": []
+      },
+      "column_attribute_table_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ColumnAttribute"
+        ],
+        "properties": [
+          "table_id"
+        ],
+        "with_properties": []
+      },
+      "column_attribute_term_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ColumnAttribute"
+        ],
+        "properties": [
+          "term_name"
+        ],
+        "with_properties": []
+      },
+      "column_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Column"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "column_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Column"
+        ],
+        "properties": [
+          "table_id",
+          "name"
+        ],
+        "with_properties": []
+      },
+      "context_file_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ContextFile"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "context_file_path": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ContextFile"
+        ],
+        "properties": [
+          "path"
+        ],
+        "with_properties": []
+      },
+      "custom_analysis_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "CustomAnalysis"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "custom_analysis_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "CustomAnalysis"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "custom_analysis_origin": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "CustomAnalysis"
+        ],
+        "properties": [
+          "origin"
+        ],
+        "with_properties": []
+      },
+      "database_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Database"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "database_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Database"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "document_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Document"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "metric_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Metric"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "metric_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Metric"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ontology_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Ontology"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "process_document": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Process"
+        ],
+        "properties": [
+          "document_id"
+        ],
+        "with_properties": []
+      },
+      "process_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Process"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "process_step_document": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Step"
+        ],
+        "properties": [
+          "document_id"
+        ],
+        "with_properties": []
+      },
+      "process_step_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Step"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "role_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Role"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "rule_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Rule"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "rule_name_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Rule"
+        ],
+        "properties": [
+          "name_key"
+        ],
+        "with_properties": []
+      },
+      "schema_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Schema"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "schema_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Schema"
+        ],
+        "properties": [
+          "database_id",
+          "name"
+        ],
+        "with_properties": []
+      },
+      "system_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "System"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "table_feature_group": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "feature_group"
+        ],
+        "with_properties": []
+      },
+      "table_feature_group_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "feature_group_id"
+        ],
+        "with_properties": []
+      },
+      "table_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "table_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "schema_id",
+          "name"
+        ],
+        "with_properties": []
+      },
+      "table_name_lower": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "name_lower"
+        ],
+        "with_properties": []
+      },
+      "table_semantic_model": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Table"
+        ],
+        "properties": [
+          "semantic_model"
+        ],
+        "with_properties": []
+      },
+      "tag_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Tag"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "tag_name_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Tag"
+        ],
+        "properties": [
+          "name_key"
+        ],
+        "with_properties": []
+      },
+      "term_family_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "TermFamily"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "term_family_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "TermFamily"
+        ],
+        "properties": [
+          "schema_id",
+          "prefix"
+        ],
+        "with_properties": []
+      },
+      "term_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Term"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "term_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Term"
+        ],
+        "properties": [
+          "name",
+          "source"
+        ],
+        "with_properties": []
+      },
+      "term_source": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Term"
+        ],
+        "properties": [
+          "source"
+        ],
+        "with_properties": []
+      },
+      "term_state": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Term"
+        ],
+        "properties": [
+          "state"
+        ],
+        "with_properties": []
+      },
+      "user_group_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Group"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "user_group_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Group"
+        ],
+        "properties": [
+          "name_key"
+        ],
+        "with_properties": []
+      },
+      "zone_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Zone"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "zone_name_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Zone"
+        ],
+        "properties": [
+          "name_key"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "account_key": {},
+      "acronym_id": {},
+      "acronym_key": {},
+      "acronym_state": {},
+      "business_rule_document": {},
+      "business_rule_id": {},
+      "column_attribute_id": {},
+      "column_attribute_key": {},
+      "column_attribute_source": {},
+      "column_attribute_table_id": {},
+      "column_attribute_term_name": {},
+      "column_id": {},
+      "column_key": {},
+      "context_file_id": {},
+      "context_file_path": {},
+      "custom_analysis_id": {},
+      "custom_analysis_key": {},
+      "custom_analysis_origin": {},
+      "database_id": {},
+      "database_key": {},
+      "document_id": {},
+      "metric_id": {},
+      "metric_key": {},
+      "ontology_id": {},
+      "process_document": {},
+      "process_id": {},
+      "process_step_document": {},
+      "process_step_id": {},
+      "role_id": {},
+      "rule_id": {},
+      "rule_name_key": {},
+      "schema_id": {},
+      "schema_key": {},
+      "system_id": {},
+      "table_feature_group": {},
+      "table_feature_group_id": {},
+      "table_id": {},
+      "table_key": {},
+      "table_name_lower": {},
+      "table_semantic_model": {},
+      "tag_id": {},
+      "tag_name_key": {},
+      "term_family_id": {},
+      "term_family_key": {},
+      "term_id": {},
+      "term_key": {},
+      "term_source": {},
+      "term_state": {},
+      "user_group_id": {},
+      "user_group_key": {},
+      "zone_id": {},
+      "zone_name_key": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

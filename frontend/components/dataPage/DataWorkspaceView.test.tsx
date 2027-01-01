@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { contextApi } from '@/api/context';
 import { datasources } from '@/api/datasources';
 import { documentsApi } from '@/api/documents';
 import { ownersApi } from '@/api/owners';
@@ -51,6 +52,24 @@ describe('the Data section', () => {
 
 		await waitFor(() => expect(documentsTab().textContent).toBe('Documents2'));
 		expect(documentsApi.indexedCount).not.toHaveBeenCalled();
+	});
+
+	it('opens the files the chat agent reads under the Context tab', async () => {
+		mockDocuments();
+		vi.spyOn(datasources, 'getDBs').mockResolvedValue({ data: [SALES], count: 1 });
+		vi.spyOn(contextApi, 'tree').mockResolvedValue({
+			data: { generation: 3, files: [{ path: 'views/index.md', size: 9 }] },
+		});
+		vi.spyOn(contextApi, 'treeFile').mockResolvedValue({
+			data: { path: 'views/index.md', generation: 3, body: '# Ontology' },
+		});
+		renderWithMe(<DataWorkspaceView />, READER, '/data?view=context');
+
+		const tabs = screen.getByRole('navigation', { name: 'Data views' });
+		const tab = within(tabs).getByRole('link', { name: 'Context' });
+		expect(tab.getAttribute('aria-current')).toBe('page');
+		expect(tab.getAttribute('href')).toBe('/data?view=context');
+		expect(await screen.findByRole('heading', { name: 'Ontology' })).toBeTruthy();
 	});
 
 	it('keeps the tabs above the catalog when its tree is collapsed', async () => {

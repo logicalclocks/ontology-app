@@ -159,6 +159,13 @@ def draft(**fields: Any) -> DraftMetric:
     return DraftMetric(**values)
 
 
+class _Every(set[Any]):
+    """The values of a column that has every one."""
+
+    def __contains__(self, value: object) -> bool:
+        return True
+
+
 def chat(
     fake: FakeSemanticProject,
     ask: FakeAsk,
@@ -169,6 +176,7 @@ def chat(
 ) -> SemanticChat:
     options.setdefault("cite", None)
     options.setdefault("write", None)
+    options.setdefault("held", lambda project, sent: _Every())
     return SemanticChat(
         open_project=lambda: Project(fake),
         ask=ask,

@@ -629,6 +629,15 @@ def test_a_read_by_id_or_key_scans_no_label(
     group = groups.create_group(
         name="g", description=None, color="#000", role="admin", user_ids=["alice"]
     )
+    # With one relationship of a type, relate's planner walks it.
+    for n in range(3):
+        groups.create_group(
+            name=f"g{n}",
+            description=None,
+            color="#000",
+            role="admin",
+            user_ids=[f"user{n}"],
+        )
     table = catalog["db1.sch1.t1"]
     point_reads = {
         "get_accessible_catalog_ids_for_zones": lambda: (

@@ -330,3 +330,38 @@ def test_an_agent_deployment_records_itself_for_the_app(
     monkeypatch.setenv("DEPLOYMENT_NAME", "bankontologyagent")
     announce(tmp_path)
     assert link.read_agent(tmp_path) == "bankontologyagent"
+
+
+@pytest.mark.parametrize(
+    ("error", "changes", "said"),
+    [
+        (httpx.ConnectError("refused"), True, "is not answering"),
+        (httpx.ReadTimeout("slow"), True, "may be in the ontology already"),
+        (httpx.ReadTimeout("slow"), False, "did not answer in time"),
+    ],
+)
+def test_a_change_the_app_did_not_confirm_is_not_said_to_have_failed(
+    system: Path, error: httpx.HTTPError, changes: bool, said: str
+) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    engine = Engine(system, transport=httpx.MockTransport(fail))
+
+    with pytest.raises(EngineError, match=said):
+        asyncio.run(
+            engine.call(
+                "POST", "/api/x", member="sara", session=SESSION, changes=changes
+            )
+        )
+
+
+def test_a_body_the_app_refuses_says_which_field(system: Path) -> None:
+    detail = [{"loc": ["body", "limit"], "msg": "Input should be at most 1000"}]
+    refused = httpx.Response(422, json={"detail": detail})
+    engine = Engine(system, transport=httpx.MockTransport(lambda _: refused))
+
+    with pytest.raises(EngineError, match="body.limit: Input should be at most 1000"):
+        asyncio.run(
+            engine.call("POST", "/api/graph/query", member="sara", session=SESSION)
+        )

@@ -428,8 +428,8 @@ def fetch_table_zones_map(
         zone["id"]: zone
         for zone in cypher.read_rows(
             "UNWIND $rows AS id\n"
-            # The id by itself: beside another predicate relate 1.5.0, as
-            # 1.4.0, scans the label, so the enabled ones are kept here.
+            # The id by itself: beside another predicate relate, up to
+            # 1.7.0, scans the label, so the enabled ones are kept here.
             "MATCH (z:Zone) WHERE z.id = id\n"
             "RETURN z.id AS id, z.name AS name, z.color AS color, z.enabled AS enabled",
             shown,

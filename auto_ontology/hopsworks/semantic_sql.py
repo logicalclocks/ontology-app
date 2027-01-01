@@ -540,6 +540,27 @@ def request_of(text: str, catalog: Catalog) -> QueryRequest | None:
     )
 
 
+def metrics_read(text: str, catalog: Catalog) -> list[str]:
+    """The metrics of ``catalog`` that the statement ``text`` reads with
+    ``AGG``, each ``<table>.<metric>``, in no more tables than it names.
+    Empty for a text that is no statement."""
+    try:
+        tree = sqlglot.parse_one(text, read=DIALECT)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        return []
+    named = dict.fromkeys(found.name for found in tree.find_all(exp.Table))
+    tables = [table for name in named if (table := catalog.table(name)) is not None]
+    found: dict[str, None] = {}
+    for aggregate in tree.find_all(exp.Agg):
+        column = aggregate.this
+        if not isinstance(column, exp.Column):
+            continue
+        for table in tables:
+            if any(metric.name == column.name for metric in table.metrics()):
+                found[f"{table.name}.{column.name}"] = None
+    return list(found)
+
+
 def sent(request: Any) -> str | None:
     """The MetricFlow SQL of a row of the query history's ``request``: the
     body the gateway was sent, a mapping or its JSON text with ``sql``.

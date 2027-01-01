@@ -81,6 +81,7 @@ KINDS = {
     "glossary": ["glossary"],
     "guide": ["guide"],
     "both": ["glossary", "guide"],
+    "policy": ["policy"],
     "other": ["other"],
 }
 
@@ -272,7 +273,7 @@ def samples(
 
 class FileKind(StrictLLMOutputModel):
     path: str
-    kind: Literal["glossary", "guide", "both", "other"]
+    kind: Literal["glossary", "guide", "both", "policy", "other"]
     reason: str
 
 
@@ -287,10 +288,12 @@ of its data. Say what each file is:
 a glossary, a list of codes or a data dictionary does.
 - guide: it describes how work is done or should be done: processes and \
 procedures with their steps, the roles that perform them and the systems \
-they use, guidelines, policies or business rules, as a handbook, a how-to, \
-a process description, a set of guidelines or a policy does.
+they use, guidelines or business rules, as a handbook, a how-to, a process \
+description or a set of guidelines does.
 - both: it does both, as a handbook with a glossary in it does.
-- other: it does neither but is worth searching, as a notice, a report, \
+- policy: it states rules the organisation's work must follow, as a policy, \
+a regulation, a code of conduct or terms and conditions do.
+- other: it is none of these but is worth searching, as a notice, a report, \
 minutes or a letter is.
 Answer each file once, by its path exactly as given, with a reason of at \
 most twelve words. Judge a file by its text when the text is given, else by \

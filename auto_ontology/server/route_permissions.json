@@ -2,7 +2,13 @@
   "DELETE /api/acronyms/{}": [
     "acronym:delete"
   ],
+  "DELETE /api/agent/changes/{}": [
+    "catalog:edit"
+  ],
   "DELETE /api/commands/history": [
+    "catalog:edit"
+  ],
+  "DELETE /api/context/file": [
     "catalog:edit"
   ],
   "DELETE /api/conversations/{}": [
@@ -35,6 +41,9 @@
   "GET /api/agent-chat": [
     "chat:use"
   ],
+  "GET /api/agent/changes/{}": [
+    "catalog:edit"
+  ],
   "GET /api/analytics": [
     "analytics:read"
   ],
@@ -61,6 +70,21 @@
   ],
   "GET /api/configurations/visualization": [
     "visualization:read"
+  ],
+  "GET /api/context": [
+    "catalog:read"
+  ],
+  "GET /api/context/file": [
+    "catalog:read"
+  ],
+  "GET /api/context/review": [
+    "catalog:edit"
+  ],
+  "GET /api/context/tree": [
+    "catalog:read"
+  ],
+  "GET /api/context/tree/file": [
+    "catalog:read"
   ],
   "GET /api/conversations": [
     "conversation:read"
@@ -238,6 +262,18 @@
   "POST /api/agent-chat/turn": [
     "chat:use"
   ],
+  "POST /api/agent/changes/{}/confirm": [
+    "catalog:edit"
+  ],
+  "POST /api/agent/context": [
+    "catalog:edit"
+  ],
+  "POST /api/agent/operations": [
+    "catalog:edit"
+  ],
+  "POST /api/agent/semantic": [
+    "chat:use"
+  ],
   "POST /api/chat/cancel": [
     "conversation:write"
   ],
@@ -254,6 +290,9 @@
     "catalog:edit"
   ],
   "POST /api/commands/stop": [
+    "catalog:edit"
+  ],
+  "POST /api/context/file": [
     "catalog:edit"
   ],
   "POST /api/conversations": [

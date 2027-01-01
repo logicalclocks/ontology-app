@@ -61,7 +61,18 @@ from auto_ontology.server.semantic_compilation.router import (  # noqa: E402
 from auto_ontology.server.users.router import router as users_router  # noqa: E402
 from auto_ontology.server.tags.router import router as tags_router  # noqa: E402
 from auto_ontology.server.terms.router import router as terms_router  # noqa: E402
+from auto_ontology.server.agent_changes import held as agent_changes  # noqa: E402
+from auto_ontology.server.agent_changes.router import (  # noqa: E402
+    router as agent_changes_router,
+)
+from auto_ontology.server.agent_operations.router import (  # noqa: E402
+    router as agent_operations_router,
+)
+from auto_ontology.server.agent_semantic.router import (  # noqa: E402
+    router as agent_semantic_router,
+)
 from auto_ontology.server.commands.router import router as commands_router  # noqa: E402
+from auto_ontology.server.context.router import router as context_router  # noqa: E402
 from auto_ontology.server.documents.router import router as documents_router  # noqa: E402
 from auto_ontology.server.document_files.router import router as document_files_router  # noqa: E402
 from auto_ontology.server.entities.router import router as entities_router  # noqa: E402
@@ -125,6 +136,7 @@ async def lifespan(_app: FastAPI):
         shutdown_pool()
         graph_lifecycle.stop(_app)
         agent_chat.stop()
+        agent_changes.changes.clear()
         dashboard_files.install(None)
         chat_files.install(None)
         close_store()
@@ -178,6 +190,10 @@ def create_app() -> FastAPI:
     app.include_router(sources_router, prefix="/api", tags=["sources"])
     app.include_router(graph_router, prefix="/api", tags=["graph"])
     app.include_router(commands_router, prefix="/api", tags=["commands"])
+    app.include_router(agent_changes_router, prefix="/api", tags=["chat"])
+    app.include_router(agent_operations_router, prefix="/api", tags=["chat"])
+    app.include_router(agent_semantic_router, prefix="/api", tags=["chat"])
+    app.include_router(context_router, prefix="/api", tags=["context"])
     app.include_router(ui.router, prefix="/api", tags=["ui"])
 
     # Last, so every API route matches before the UI's catch-all mount. The

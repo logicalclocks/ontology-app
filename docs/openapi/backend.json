@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "Acronym": {
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "Acronym",
+        "type": "object"
+      },
       "AcronymCreate": {
         "properties": {
           "description": {
@@ -71,6 +93,93 @@
           "enabled"
         ],
         "title": "AgentChatStatus",
+        "type": "object"
+      },
+      "AgentFile": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "AgentFile",
+        "type": "object"
+      },
+      "AgentOperations": {
+        "properties": {
+          "acronyms": {
+            "items": {
+              "$ref": "#/components/schemas/Acronym"
+            },
+            "maxItems": 50,
+            "title": "Acronyms",
+            "type": "array"
+          },
+          "processes": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessOperation"
+            },
+            "maxItems": 50,
+            "title": "Processes",
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why, in one sentence: kept with each change in the graph.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "synonyms": {
+            "items": {
+              "$ref": "#/components/schemas/Synonyms"
+            },
+            "maxItems": 50,
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyOperation"
+            },
+            "maxItems": 50,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AgentOperations",
         "type": "object"
       },
       "AnswerSources": {
@@ -1360,6 +1469,44 @@
           "command"
         ],
         "title": "CommandRequest",
+        "type": "object"
+      },
+      "ContextWrite": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "body": {
+            "maxLength": 100000,
+            "title": "Body",
+            "type": "string"
+          },
+          "create": {
+            "default": false,
+            "title": "Create",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "title": "ContextWrite",
         "type": "object"
       },
       "ConversationCreate": {
@@ -5464,7 +5611,7 @@
         "type": "object"
       },
       "KindsBody": {
-        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor ``other`` alone, or null for what its ``documents`` entry says.",
+        "description": "What a document is: a non-empty list of ``glossary``, ``guide`` and\n``policy``, or ``other`` alone, or null for what its ``documents`` entry\nsays.",
         "properties": {
           "kinds": {
             "anyOf": [
@@ -6327,6 +6474,206 @@
         "title": "PatternsBody",
         "type": "object"
       },
+      "ProcessOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "broader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's broader Term: what it is a kind or a part of.",
+            "title": "Broader"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Term's, role's or process's name, as the member wrote it.",
+            "title": "Name"
+          },
+          "narrower": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's narrower Term: the kind or the part.",
+            "title": "Narrower"
+          },
+          "op": {
+            "enum": [
+              "rename_role",
+              "edit_text",
+              "certify",
+              "reject",
+              "certify_all",
+              "reject_all",
+              "add_step",
+              "remove_step",
+              "move_step",
+              "link_steps",
+              "unlink_steps",
+              "add_rule",
+              "edit_rule",
+              "remove_rule",
+              "assign_role",
+              "unassign_role",
+              "remove_role",
+              "add_process",
+              "remove_process",
+              "assign_system",
+              "unassign_system",
+              "rename_system",
+              "remove_system"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A step's number; for add_step where the new step goes.",
+            "title": "Position"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A process's name.",
+            "title": "Process"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IS_A",
+                  "PART_OF"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of an edge.",
+            "title": "Relation"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Words of the business rule meant, as shown.",
+            "title": "Rule"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tab",
+                  "process"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "certify_all and reject_all: everything shown, or one process.",
+            "title": "Scope"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A system's name, as the member wrote it: the system a step uses, or the one renamed, removed, certified or rejected.",
+            "title": "System"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "term",
+                  "edge",
+                  "process",
+                  "step",
+                  "role",
+                  "system",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What certify or reject acts on, and what edit_text rewrites.",
+            "title": "Target"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new name or text, word for word.",
+            "title": "Text"
+          },
+          "to_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "move_step: the step's new number; link_steps and unlink_steps: the number of the step the link goes to.",
+            "title": "To Position"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "ProcessOperation",
+        "type": "object"
+      },
       "ProjectFile": {
         "properties": {
           "dir": {
@@ -7101,6 +7448,57 @@
           "id"
         ],
         "title": "SemanticGraphNode",
+        "type": "object"
+      },
+      "SemanticRead": {
+        "description": "``tables`` lists every table, ``metrics`` every metric, ``table`` what a\nquery of ``table`` can read, and ``rows`` runs ``sql``, one MetricFlow SQL\nstatement.",
+        "properties": {
+          "limit": {
+            "default": 200,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "read": {
+            "enum": [
+              "tables",
+              "metrics",
+              "table",
+              "rows"
+            ],
+            "title": "Read",
+            "type": "string"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          }
+        },
+        "required": [
+          "read"
+        ],
+        "title": "SemanticRead",
         "type": "object"
       },
       "SemanticStatusResponse": {
@@ -8098,6 +8496,40 @@
         "title": "SuggestionsBulkResult",
         "type": "object"
       },
+      "Synonyms": {
+        "properties": {
+          "add": {
+            "description": "Other names to give the Term, beside those it has.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Add",
+            "type": "array"
+          },
+          "remove": {
+            "description": "Other names of the Term to take away.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Remove",
+            "type": "array"
+          },
+          "term": {
+            "description": "The Term's name.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "title": "Synonyms",
+        "type": "object"
+      },
       "SystemFileState": {
         "additionalProperties": true,
         "description": "How the app reads a file of the system directory that is replaced\nwhile it runs, ``ontology.yaml`` or ``system.yaml``, through the dataset\nAPI. ``current`` is false when the latest read failed or did not parse,\n``error`` says why, and the app goes on with the version it read at\n``read_at``, null for the one it read when it started.",
@@ -8656,6 +9088,193 @@
           "name"
         ],
         "title": "TagUpdate",
+        "type": "object"
+      },
+      "TaxonomyOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "broader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's broader Term: what it is a kind or a part of.",
+            "title": "Broader"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Term's, role's or process's name, as the member wrote it.",
+            "title": "Name"
+          },
+          "narrower": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's narrower Term: the kind or the part.",
+            "title": "Narrower"
+          },
+          "op": {
+            "enum": [
+              "add_edge",
+              "remove_edge",
+              "certify",
+              "reject",
+              "certify_all",
+              "reject_all",
+              "add_term",
+              "rename_term",
+              "define_term",
+              "remove_term"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A step's number; for add_step where the new step goes.",
+            "title": "Position"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A process's name.",
+            "title": "Process"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IS_A",
+                  "PART_OF"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of an edge.",
+            "title": "Relation"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Words of the business rule meant, as shown.",
+            "title": "Rule"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tab",
+                  "process"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "certify_all and reject_all: everything shown, or one process.",
+            "title": "Scope"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A system's name, as the member wrote it: the system a step uses, or the one renamed, removed, certified or rejected.",
+            "title": "System"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "term",
+                  "edge",
+                  "process",
+                  "step",
+                  "role",
+                  "system",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What certify or reject acts on, and what edit_text rewrites.",
+            "title": "Target"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new name or text, word for word.",
+            "title": "Text"
+          },
+          "to_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "move_step: the step's new number; link_steps and unlink_steps: the number of the step the link goes to.",
+            "title": "To Position"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "TaxonomyOperation",
         "type": "object"
       },
       "Term": {
@@ -10095,6 +10714,309 @@
         ]
       }
     },
+    "/api/agent/changes/{change_id}": {
+      "delete": {
+        "description": "Discard the change ``change_id``, which writes nothing. Answers as\n``GET /api/agent/changes/{id}``. 404 as there; 409 when it was confirmed\nor discarded before.",
+        "operationId": "discard_change_api_agent_changes__change_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discard Change Api Agent Changes  Change Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Change",
+        "tags": [
+          "chat"
+        ]
+      },
+      "get": {
+        "description": "A change the chat agent proposed for the caller, against the ontology\nas it is now. ``state`` is ``waiting``, ``applying``, ``applied``,\n``unchanged``, when it was confirmed and the ontology allowed none of it,\nor ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,\n``replace`` or ``delete``), the ``lines`` that differ and whether it\n``changed`` since the agent read it, which refuses the change;\n``operations`` each with its ``summary``, the ``lines`` it is about, the\npaths of the ``documents`` whose rules those are, whether it\n``restores`` a rejected rule, and whether what it is about ``changed``.\nOf a confirmed one, ``done``, ``skipped`` and ``generation`` as\n``POST /api/agent/operations`` gives them. 404 when there is none, it was\nanother member's, or it is not held any more.",
+        "operationId": "read_change_api_agent_changes__change_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Change Api Agent Changes  Change Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Change",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/changes/{change_id}/confirm": {
+      "post": {
+        "description": "Make the change ``change_id``, all of it in one write of the ontology,\nas the member it was proposed for, with the role they have now. Answers\nas ``GET /api/agent/changes/{id}``. 404 as there; 409, with nothing\nwritten, when it was confirmed or discarded before, or a file changed\nsince the agent read it; 422 when an object of the graph did; 403 when\nthe member may not make it. A change that could not be made waits\nstill.",
+        "operationId": "confirm_change_api_agent_changes__change_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Change Api Agent Changes  Change Id  Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Change",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/context": {
+      "post": {
+        "description": "Make ``body`` the context file at ``path`` for the member the chat\nagent asks for, or delete the file when ``body`` is ``null``. ``base`` is\nwhen the file it was made from was last written, ``null`` for a new one.\n\nA guide is written at once: ``done``, and ``modified``, when it was\nwritten. ``AGENTS.md``, a file of a skill or a policy is not: ``waiting``\nis the id of the change that ``POST /api/agent/changes/{id}/confirm``\nmakes, together with what the change ``after`` held, and ``changes`` what\nit would do.\n\n422 for a path or a body no context file has, or a body the file has\nalready; 403 for a policy from a member who is not a Data owner; 409 when\nthere is such a file and no ``base``, or it was written after it.",
+        "operationId": "write_agent_file_api_agent_context_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Agent File Api Agent Context Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Agent File",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/operations": {
+      "post": {
+        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed in all, or an acronym named twice; 403 for acronyms\nfrom a member who may not create them, and for a rule of a policy\ndocument from a member who is not a Data owner; nothing is written then.\n``done`` lists what was written and ``skipped`` what the graph does not\nallow, with the reason, as ``POST /api/commands/apply`` does;\n``generation`` is the one that holds the changes, ``null`` when none\nwas made.\n\nA call that changes a rule of a policy document writes nothing: ``waiting``\nis the id of the change that ``POST /api/agent/changes/{id}/confirm``\nmakes, together with what the change ``after`` held, and ``changes`` what\nit would do. 422 when the two would change one rule twice.",
+        "operationId": "write_operations_api_agent_operations_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentOperations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Operations Api Agent Operations Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Operations",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/semantic": {
+      "post": {
+        "description": "The tables, the metrics, a table's fields or the rows of a statement, as\nthe caller may read them. ``truncated`` says that the statement has more rows\nthan the answer.\n\n401 without a member token, 404 for a table the build has not, 502 when\nthe system serves no semantic project or the semantic layer refuses or\nfails the statement, with its reason.",
+        "operationId": "read_semantic_layer_api_agent_semantic_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Semantic Layer Api Agent Semantic Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Semantic Layer",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/analytics": {
       "get": {
         "description": "Questions asked in the last 30 days, newest first, with who asked them.",
@@ -11008,6 +11930,300 @@
         "summary": "Put Visualization",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/context": {
+      "get": {
+        "description": "Every context file without its body, by path: ``path``, ``kind``\n(``agents``, ``skill``, ``policy`` or ``guide``), ``size`` in characters\nand who created and last changed it, when.",
+        "operationId": "list_context_api_context_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Context Api Context Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Context",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/file": {
+      "delete": {
+        "description": "Delete the context file at ``path`` in a new generation. 404 when\nthere is none; 403 for a policy from a member who is not a Data owner;\n409, with nothing deleted, when the file was written after ``base``, when\nthe caller read it.",
+        "operationId": "delete_context_api_context_file_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Context Api Context File Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Context",
+        "tags": [
+          "context"
+        ]
+      },
+      "get": {
+        "description": "The context file at ``path`` with its ``body``. 404 when there is none.\nFor the chat agent, an ``AGENTS.md`` nobody wrote is the default it\nfollows, with no ``created``, and ``waiting`` is what the newest change\nthat waits for the member's confirmation makes of the file: its ``body``,\n``null`` to delete it. A file only such a change makes has no ``created``\neither.",
+        "operationId": "read_context_api_context_file_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Context Api Context File Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Context",
+        "tags": [
+          "context"
+        ]
+      },
+      "post": {
+        "description": "Make ``body`` the context file at ``path``, created when there is\nnone, in a new generation of the ontology; every project copy built from\nit holds the file. ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md``,\n``skills/<name>/references/<file>.md``, ``policies/<file>.md`` or\n``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front\nmatter naming the skill and saying when it is used. 422 for another path\nor such a ``SKILL.md`` without it; 403 for a policy from a member who is\nnot a Data owner; 409, with nothing written, when ``create`` is set and\nthere is such a file, or when the file was written after ``base``.",
+        "operationId": "write_context_api_context_file_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContextWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Context Api Context File Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Context",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/review": {
+      "get": {
+        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote; ``unread`` the verdicts whose trace was not read, gone or past the\nreview's 20 s. Read from the agent's feedback and traces in Hopsworks.\n404 when the system has no chat agent yet, 502 when Hopsworks does not\nanswer for its feedback.",
+        "operationId": "review_context_api_context_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Context Api Context Review Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Context",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/tree": {
+      "get": {
+        "description": "The files the chat agent reads beside the graph, as the newest\nproject copy holds them: ``generation``, that copy's, and ``files``, each\nwith its ``path`` under ``context/`` (the context files, a default\n``AGENTS.md`` and the business rules of the documents read as policies)\nor ``views/`` (the ontology as Markdown) and ``size`` in bytes. No\ngeneration and no files before such a copy is built.",
+        "operationId": "context_tree_api_context_tree_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Context Tree Api Context Tree Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Context Tree",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/tree/file": {
+      "get": {
+        "description": "The ``body`` of the file at ``path`` of :func:`context_tree`, as the\nchat agent reads it, and the ``generation`` of the copy it was read from,\nwhich may be newer than the one listed. 422 for a path outside\n``context/`` and ``views/``, 404 when the newest copy has no such file.",
+        "operationId": "context_tree_file_api_context_tree_file_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Context Tree File Api Context Tree File Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Context Tree File",
+        "tags": [
+          "context"
         ]
       }
     },
@@ -12705,7 +13921,7 @@
     },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 409 for one whose file is deleted or\nabout to be, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 409 for one whose file is deleted or\nabout to be, 422 for an empty list, another kind than ``glossary``,\n``guide``, ``policy`` and ``other``, or ``other`` beside another; 403\nwhen a member who is not a Data owner makes a document a policy or a\npolicy something else, since a policy's rules bind the chat agent's\nanswers.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {
@@ -12758,7 +13974,7 @@
     },
     "/api/documents/{document_id}/scan": {
       "post": {
-        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, when the document has no page left to scan, or when\nits file is deleted or about to be.",
+        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, when the document has no page left to scan, or when\nits file is deleted or about to be; 403 for a policy from a member who\nis not a Data owner, since what a scan reads can change its rules.",
         "operationId": "ask_for_a_scan_api_documents__document_id__scan_post",
         "parameters": [
           {
@@ -13439,7 +14655,7 @@
     },
     "/api/graph/query": {
       "post": {
-        "description": "Run one Cypher statement that reads, and return its rows: for a\nData owner and for the system's owner, whatever their role.\n\nThe system's owner reads the generation the app serves (``graph``) or\nthe project's copy (``copy``), by default the first; a Data owner who\nis not, the project's copy, which leaves out what an Observer may not\nsee.\nNothing is written: both are opened read-only, and relate refuses a\nstatement that writes.\n\nThe statement and the reading of its rows run for at most 10 s.\n``rows`` holds at most ``limit`` rows, each a list of values in the\norder of ``columns``: a node as its ``labels`` and ``properties``, a\nrelationship as its ``type`` and ``properties``, a path as its\n``nodes`` and ``relationships``. ``truncated`` says that rows were left\nout, or a value whose JSON is longer than 4,096 characters was cut, or\nthe rows stopped before the columns and rows, as JSON, passed 2 MiB.\n``store``, ``generation`` and ``checkpoint_id`` say what was read,\n``ms`` how long the statement took.\n\nThe statement runs with ``LIMIT <limit + 1>`` appended, which stops\nrelate at the rows asked for; one that ends with a ``LIMIT`` of its\nown runs as written when that is at most ``limit``. Either runs only\nwhen relate's plan of it shows that ``LIMIT`` capping all of its rows.\n\n400 with relate's message for a statement it refuses or fails, for\n``LOAD CSV`` and for a call of a procedure other than those that read\nthe graph (``db.labels``, ``db.propertyKeys``,\n``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,\n``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,\n``dbms.info``), wherever they are in the statement, and for ``CALL``\nfollowed by any other dotted name, or by a name and ``(``; a comment or\na string literal is not read. 400 too for a statement relate cannot\ntake the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its\nown above ``limit`` or a procedure call without ``YIELD``, and for a\n``UNION`` of the statement's own branches outside a subquery, the last\nof which alone the appended ``LIMIT`` caps. 403 for a member who is\nneither a Data owner nor the system's owner, and for ``graph`` from any\nmember but the owner; 408 past the time limit; 409\nbefore a job has built the project's copy; 429 while the pod runs two\nstatements, or one on the graph store; 503 when the app serves no\ngraph.",
+        "description": "Run one Cypher statement that reads, and return its rows: for a\nData owner and for the system's owner, whatever their role.\n\nThe system's owner reads the generation the app serves (``graph``) or\nthe project's copy (``copy``), by default the first; a Data owner who\nis not, the project's copy, which leaves out what an Observer may not\nsee. The system's chat agent reads both as the owner does, for any\nmember who may chat.\nNothing is written: both are opened read-only, and relate refuses a\nstatement that writes.\n\nThe statement and the reading of its rows run for at most 10 s.\n``rows`` holds at most ``limit`` rows, each a list of values in the\norder of ``columns``: a node as its ``labels`` and ``properties``, a\nrelationship as its ``type`` and ``properties``, a path as its\n``nodes`` and ``relationships``. ``truncated`` says that rows were left\nout, or a value whose JSON is longer than 4,096 characters was cut, or\nthe rows stopped before the columns and rows, as JSON, passed 2 MiB.\n``store``, ``generation`` and ``checkpoint_id`` say what was read,\n``ms`` how long the statement took.\n\nThe statement runs with ``LIMIT <limit + 1>`` appended, which stops\nrelate at the rows asked for; one that ends with a ``LIMIT`` of its\nown runs as written when that is at most ``limit``. Either runs only\nwhen relate's plan of it shows that ``LIMIT`` capping all of its rows.\n\n400 with relate's message for a statement it refuses or fails, for\n``LOAD CSV`` and for a call of a procedure other than those that read\nthe graph (``db.labels``, ``db.propertyKeys``,\n``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,\n``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,\n``dbms.info``), wherever they are in the statement, and for ``CALL``\nfollowed by any other dotted name, or by a name and ``(``; a comment or\na string literal is not read. 400 too for a statement relate cannot\ntake the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its\nown above ``limit`` or a procedure call without ``YIELD``, and for a\n``UNION`` of the statement's own branches outside a subquery, the last\nof which alone the appended ``LIMIT`` caps. 403 for a member who is\nneither a Data owner nor the system's owner, and for ``graph`` from any\nmember but the owner; 408 past the time limit; 409\nbefore a job has built the project's copy; 429 while the pod runs two\nstatements, or one on the graph store; 503 when the app serves no\ngraph.",
         "operationId": "query_graph_api_graph_query_post",
         "requestBody": {
           "content": {

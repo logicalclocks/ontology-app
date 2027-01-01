@@ -143,10 +143,12 @@ def test_the_model_is_told_each_kind_in_the_terms_members_use() -> None:
         for line in told[0].splitlines()
         if line[:2] == "- "
     }
-    assert list(kinds) == ["glossary", "guide", "both", "other"]
+    assert list(kinds) == ["glossary", "guide", "both", "policy", "other"]
     assert "defines the organisation's terms" in kinds["glossary"]
-    for word in ("processes", "procedures", "guidelines", "policies"):
+    for word in ("processes", "procedures", "guidelines", "business rules"):
         assert word in kinds["guide"]
+    for word in ("rules the organisation's work must follow", "regulation"):
+        assert word in kinds["policy"]
 
 
 def test_a_file_that_stalls_its_worker_is_left_and_the_next_one_read() -> None:

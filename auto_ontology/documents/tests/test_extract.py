@@ -1234,3 +1234,12 @@ def test_a_call_whose_every_attempt_gave_no_answer_is_counted_failed(
 
     assert model.ask("s", "u", Answer) is None
     assert (model.usage.calls, model.usage.failed) == (1, 1)
+
+
+def test_a_policy_is_read_for_processes_and_rules_as_a_guide_is() -> None:
+    from auto_ontology.documents.items import GUIDE, POLICY
+
+    assert prompt((POLICY,)) == prompt((GUIDE,))
+    system, schema = prompt((GLOSSARY, POLICY))
+    assert schema is extract.BothAnswer
+    assert "rules: each business rule" in system

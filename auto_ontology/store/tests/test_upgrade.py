@@ -25,10 +25,12 @@ from auto_ontology.store.errors import (
 )
 from auto_ontology.store.files import CHECKPOINT_PREFIX, LocalFileStore
 from auto_ontology.store.history import Head
+from auto_ontology.store.graph_schema import GRAPH_MODEL
 from auto_ontology.store.lineage import Lineage
 from auto_ontology.store.restore import restore
 from auto_ontology.store.tests import support
 from auto_ontology.store.writer import first_start, writer
+from auto_ontology.vectors.schema import VECTORS_MODEL
 
 GRAPH = support.RELATE_1_4 / "graph"
 WWI_TERMS = ["Customer", "Product", "Sales Order", "Sales Order Line"]
@@ -98,6 +100,33 @@ def test_a_checkpoint_a_relate_before_1_5_0_wrote_is_outdated() -> None:
         OutdatedCheckpointError, match="Never open a checkpoint writable"
     ):
         upgrade.refuse(document)
+
+
+@pytest.mark.parametrize(
+    ("store", "model"), [("graph", GRAPH_MODEL), ("vectors", VECTORS_MODEL)]
+)
+def test_a_checkpoint_relate_1_5_0_wrote_opens_read_only_as_it_is(
+    tmp_path: Path, store: str, model: int
+) -> None:
+    """A system built on relate 1.5.0 is served by the installed relate with
+    no publishing again: every reader opens a checkpoint read-only, and none
+    of its files may change."""
+    source = support.RELATE_1_5 / store
+    document, _ = manifest.read(source)
+    assert document.relate_version == "1.5.0"
+    manifest.check_known(document, model)
+    assert not upgrade.outdated(document)
+    copy = tmp_path / store
+    shutil.copytree(source, copy)
+
+    db = relate.connect(str(copy), read_only=True)
+    try:
+        counts = manifest.count_open(db)
+    finally:
+        db.close()
+
+    assert counts == document.counts
+    assert manifest.scan(copy) == document.files
 
 
 def test_adopting_a_copy_renames_the_markers_and_keeps_the_data_files(

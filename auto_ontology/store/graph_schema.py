@@ -499,7 +499,7 @@ _ACCESS_STEPS = (
 #       the tags a rule applies, in the order they were picked
 #
 # A rule's labels are found through the tags it applies: its id is a property
-# of the ``TAGGED`` relationship, which relate 1.5.0, as 1.4.0, finds only by
+# of the ``TAGGED`` relationship, which relate, up to 1.7.0, finds only by
 # walking every one of the type, while the tags lead to theirs.
 # ---------------------------------------------------------------------------
 
@@ -1032,6 +1032,39 @@ _DOCUMENTS_STEPS = (
 # endregion
 
 
+# region context
+# ---------------------------------------------------------------------------
+# Context group (HWORKS-3744): the files the chat agent reads beside the
+# graph, which every project copy holds as files (auto_ontology.store.outline)
+#
+#   (:ContextFile {path, kind, body})
+#       ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md`` and the
+#       skill's ``references/*.md``, ``policies/*.md`` or ``guides/*.md``,
+#       and ``kind`` follows from it (auto_ontology.dal.context)
+# ---------------------------------------------------------------------------
+
+CONTEXT_FILE = "ContextFile"
+
+_CONTEXT_MODELS = (
+    NodeModel(
+        CONTEXT_FILE,
+        (_ID, Property("path"), Property("kind"), Property("body"), *_EDITED),
+        key=("path",),
+    ),
+)
+
+_CONTEXT_STEPS = (
+    Step(
+        "context-1",
+        (
+            _unique("context_file_id", CONTEXT_FILE, "id"),
+            _unique("context_file_path", CONTEXT_FILE, "path"),
+        ),
+    ),
+)
+# endregion
+
+
 # ---------------------------------------------------------------------------
 # All groups
 # ---------------------------------------------------------------------------
@@ -1058,6 +1091,7 @@ MODELS: dict[str, NodeModel] = {
         *_ANALYSES_MODELS,
         *_METRICS_MODELS,
         *_DOCUMENTS_MODELS,
+        *_CONTEXT_MODELS,
     )
 }
 
@@ -1080,6 +1114,7 @@ STEPS: tuple[Step, ...] = (
     *_RESET_STEPS,
     *_METRICS_STEPS,
     *_DOCUMENTS_STEPS,
+    *_CONTEXT_STEPS,
 )
 
 

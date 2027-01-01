@@ -2,16 +2,20 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, screen } from '@testing-library/react';
-import { Route, Routes, useLocation } from 'react-router';
-import { afterEach, describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import { Route, RouterProvider, Routes, useLocation } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { agentChangesApi } from '@/api/agentChanges';
+import { meApi } from '@/api/me';
 import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
 import {
 	RequireAdmin,
 	RequirePermission,
+	router,
 	SettingsDocumentsRedirect,
 	SettingsIndex,
 } from './routes';
@@ -77,6 +81,7 @@ const landing = (path: string, me: Me = READER) => {
 			<Route path="/settings">
 				<Route index element={<SettingsIndex />} />
 				<Route path="sources" element={<Where />} />
+				<Route path="context" element={<Where />} />
 				<Route path="cypher" element={<Where />} />
 				<Route path="documents" element={<SettingsDocumentsRedirect />} />
 				<Route path="documents/:documentId" element={<SettingsDocumentsRedirect />} />
@@ -107,13 +112,37 @@ describe('Settings > Documents, moved to Data > Documents', () => {
 	it('opens Settings on what a member may see there, else on Data > Documents', () => {
 		expect(landing('/settings', ADMIN)).toBe('at /settings/sources');
 		cleanup();
+		expect(landing('/settings', EDITOR)).toBe('at /settings/context');
+		cleanup();
 		expect(
 			landing('/settings', {
-				...EDITOR,
-				permissions: [...EDITOR.permissions, Permission.CypherQuery],
+				...READER,
+				permissions: [...READER.permissions, Permission.CypherQuery],
 			}),
 		).toBe('at /settings/cypher');
 		cleanup();
-		expect(landing('/settings', EDITOR)).toBe('at /data?view=documents');
+		expect(landing('/settings', READER)).toBe('at /data?view=documents');
+	});
+});
+
+describe('the page of a proposed change', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it('opens in its frame before the role is known, and stays there', async () => {
+		vi.spyOn(meApi, 'get').mockReturnValue(new Promise(() => {}));
+		const read = vi
+			.spyOn(agentChangesApi, 'read')
+			.mockResolvedValue({ error: true, message: 'Not held.', status: 404 } as never);
+		await router.navigate('/change/c-1');
+
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<RouterProvider router={router} />
+			</QueryClientProvider>,
+		);
+
+		expect((await screen.findByRole('alert')).textContent).toBe('Not held.');
+		expect(read).toHaveBeenCalledWith('c-1');
+		expect(router.state.location.pathname).toBe('/change/c-1');
 	});
 });

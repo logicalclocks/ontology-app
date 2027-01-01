@@ -46,6 +46,10 @@ class StrictLLMOutputModel(BaseModel):
 
 RETRY_MAX_ATTEMPTS = 3
 LLM_INVOKE_TIMEOUT_S = int(os.environ.get("LLM_INVOKE_TIMEOUT_S", "120"))
+#: What the model clients ask an endpoint to compress its answers with. The
+#: LLM gateway answers 500 to a provider's zstd (envoy ai-gateway 1.2.0), which
+#: httpx asks for where the ``zstandard`` package is installed.
+ACCEPT_ENCODING = {"Accept-Encoding": "gzip"}
 
 # Concurrent LLM requests are unbounded here by default. A process-wide cap used
 # to live at this call site, defaulting to 6, to stop semantic compilation's
@@ -215,15 +219,19 @@ def _build_client(
     """Build a ``ChatOpenAI`` client for the model at an OpenAI-compatible endpoint.
 
     ``<ROLE>_HEADERS`` (a JSON object) adds request headers, and
-    ``<ROLE>_THINKING=false`` turns a reasoning model's thinking off for that
-    role. ``repeatable`` sends :data:`REPEATABLE` with every call.
+    ``<ROLE>_THINKING`` turns a reasoning model's thinking off for that role:
+    ``false`` as vLLM's chat template takes it, ``disabled`` as DeepSeek's API
+    does. ``repeatable`` sends :data:`REPEATABLE` with every call.
     """
     from langchain_openai import ChatOpenAI
 
     headers = json.loads(resolve(role, "HEADERS") or "{}")
     extra_body: dict[str, Any] = {}
-    if resolve(role, "THINKING") == "false":
+    thinking = resolve(role, "THINKING")
+    if thinking == "false":
         extra_body["chat_template_kwargs"] = {"enable_thinking": False}
+    elif thinking == "disabled":
+        extra_body["thinking"] = {"type": "disabled"}
     if repeatable:
         # In the body, not as ChatOpenAI's own fields: langchain drops a
         # temperature for any model named gpt-5 unless it is given a
@@ -239,7 +247,7 @@ def _build_client(
         max_tokens=max_tokens,
         timeout=LLM_INVOKE_TIMEOUT_S,
         max_retries=0,
-        default_headers=headers or None,
+        default_headers=ACCEPT_ENCODING | headers,
         extra_body=extra_body or None,
     )
 
@@ -623,8 +631,18 @@ def safe_invoke_with_structured_output(
                     current_messages = _ensure_non_system_message(messages.copy())
                 continue
             else:
+                # The fields and rules alone: the values are the answer's.
+                broken = e.errors(
+                    include_url=False, include_context=False, include_input=False
+                )
                 logger.error(
-                    f"Validation failed after {RETRY_MAX_ATTEMPTS} attempts for {schema_name}"
+                    "Validation failed after %d attempts for %s: %s",
+                    RETRY_MAX_ATTEMPTS,
+                    schema_name,
+                    [
+                        (".".join(map(str, each["loc"])), each["type"])
+                        for each in broken[:10]
+                    ],
                 )
                 raise
         except Exception as e:

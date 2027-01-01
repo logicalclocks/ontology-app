@@ -308,6 +308,7 @@ describe('the kinds and the scan in the details', () => {
 		).toEqual([
 			['Glossary', true],
 			['Guide', false],
+			['Policy', false],
 			['Other', false],
 		]);
 		expect(within(readAs).getByRole('button', { name: /Save the kinds/ })).toBeTruthy();

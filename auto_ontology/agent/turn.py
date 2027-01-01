@@ -78,12 +78,14 @@ class Reply:
     the answer's message, the kind of its semantic query, and the table,
     metrics, group-bys, MetricFlow SQL, compiled SQL, row count, whether the
     answer holds only a part of the rows, and drafted metric of that query. A reply that
-    failed or was stopped says so there, under ``failed`` or ``stopped``."""
+    failed or was stopped says so there, under ``failed`` or ``stopped``.
+    ``rows`` is what the query returned, as the app's JSON text."""
 
     text: str
     citations: list[dict[str, Any]]
     metadata: dict[str, Any]
     failed: bool = False
+    rows: str = ""
 
 
 def prose(response: Any) -> str:
@@ -100,6 +102,15 @@ def reference(app: str | None, conversation: uuid.UUID, message: str) -> str:
     return (
         f"[{_REFERENCE_TEXT}]"
         f"({app or '../'}#/chat?focus={conversation}&message={message})"
+    )
+
+
+def _rows(value: Any) -> str:
+    parts = value if isinstance(value, list) else [value]
+    return "\n".join(
+        part if isinstance(part, str) else json.dumps(part, default=str)
+        for part in parts
+        if part
     )
 
 
@@ -139,6 +150,7 @@ class Turn:
         #: What the answer asked of the semantic layer, for whoever records it.
         self._asked: dict[str, Any] = {}
         self._state: str | None = None
+        self._rows = ""
         self._sources: Any = None
         self._answered = False
         self._failed = False
@@ -221,6 +233,7 @@ class Turn:
         self._message = event.get("message_id")
         self._sources = event.get("sources")
         self._state = answer.get("state")
+        self._rows = _rows(answer.get("sql_response_from_db"))
         semantic = answer.get("semantic_query")
         if isinstance(semantic, dict):
             self._kind = semantic.get("kind")
@@ -235,6 +248,8 @@ class Turn:
                 "sql": semantic.get("sql") or answer.get("sql_code") or None,
                 "rows": semantic.get("rows"),
                 "cut": semantic.get("cut"),
+                # Of a graph answer, and of one that shows it again.
+                "graph": bool(semantic.get("graph")) or None,
                 "draft": draft.get("name") if isinstance(draft, dict) else None,
             }
         asked = isinstance(semantic, dict) and (
@@ -281,6 +296,7 @@ class Turn:
             citations=_citations(self._sources),
             metadata={"ontology": {k: v for k, v in ontology.items() if v is not None}},
             failed=self._failed,
+            rows=self._rows,
         )
 
 

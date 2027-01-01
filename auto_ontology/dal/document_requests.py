@@ -103,6 +103,16 @@ HOLD_SECONDS = 300
 _clock = time.time
 
 
+def pending_policies() -> set[str]:
+    """The documents an owner asked to have read as a policy, which the
+    documents job has not read so yet."""
+    return {
+        document_id
+        for document_id, request in requests().items()
+        if "policy" in (request.get("kinds") or ())
+    }
+
+
 def requests() -> dict[str, dict[str, Any]]:
     """Every document's requests, by document id: ``path``, ``scan`` (a
     scan is asked for), ``scan_requested_by`` and ``_at``, ``kinds`` (the

@@ -11,8 +11,8 @@ TEST_ENV := MYSQL_HOST=127.0.0.1 MYSQL_PORT=33306 MYSQL_USER=root MYSQL_PASSWORD
 # The relate CLI at the version of the relate-db package in uv.lock, which
 # docker-images ships; the suite does not need it, vectors_timing.py compares
 # its clone with a copy.
-RELATE_VERSION := 1.5.0
-RELATE_SHA256 := fc4eec69a6bd1d6ece7a08fb058171d932aeee0ab4c53b6b8be194263a59dd1c
+RELATE_VERSION := 1.7.0
+RELATE_SHA256 := 9568b11f59f7755b77d0d4cb631d221cddedec65c47a3e3d287fa5d2dd5ca1e1
 RELATE_BIN := dev_tools/bin/relate
 
 .DEFAULT_GOAL := help

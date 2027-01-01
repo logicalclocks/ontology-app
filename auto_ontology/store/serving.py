@@ -26,7 +26,7 @@ opens the closed candidate once read-only. That one handle is the count for
 the manifest, the proof that the checkpoint opens, and, once the history has
 accepted the write and the directory is renamed into ``accepted/``, the first
 reader of the new generation. A generation's other readers are opened when two
-requests first read it at once. relate 1.5.0 gives up the interpreter lock
+requests first read it at once. relate gives up the interpreter lock
 while it opens and closes a store, so none of them holds up a read on another
 thread.
 
@@ -450,7 +450,7 @@ class GraphService:
 
     Nothing is opened before :meth:`start`. The first start also sets
     ``RELATE_LOAD_THREADS=1`` in the process's environment unless it is set:
-    relate 1.5.0 otherwise loads a store on a pool of threads, 20 on a
+    relate otherwise loads a store on a pool of threads, 20 on a
     machine of 20 cores, that stays after the open.
     """
 

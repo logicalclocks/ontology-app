@@ -227,6 +227,7 @@ const CLASS_LABEL: Record<DocumentClass, TextKey> = {
 	[DocumentClass.Glossary]: 'documents.class.glossary',
 	[DocumentClass.Guide]: 'documents.class.guide',
 	[DocumentClass.Both]: 'documents.class.both',
+	[DocumentClass.Policy]: 'documents.class.policy',
 	[DocumentClass.Other]: 'documents.class.other',
 };
 
@@ -380,9 +381,9 @@ export const extractionNote = (
 		return t('documents.extraction.dateNotRecorded', {
 			version: String(document.extraction_version),
 		});
-	const extractable =
-		document.kinds.includes(DocumentKind.Glossary) ||
-		document.kinds.includes(DocumentKind.Guide);
+	const extractable = [DocumentKind.Glossary, DocumentKind.Guide, DocumentKind.Policy].some(
+		(kind) => document.kinds.includes(kind),
+	);
 	return extractable ? t('documents.extraction.notYet') : t('documents.extraction.other');
 };
 

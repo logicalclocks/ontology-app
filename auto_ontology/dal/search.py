@@ -256,7 +256,7 @@ def _contains_all(expression: str) -> str:
 
 
 # The far end of a relationship is left without its label where the type
-# implies it: relate 1.5.0, as 1.4.0, plans a labelled end inside EXISTS as a
+# implies it: relate, up to 1.7.0, plans a labelled end inside EXISTS as a
 # scan of the label for every row. On 50,000 columns a tag filter took 680 ms
 # so, 360 ms without the label, and 0.6 ms read from the tags
 # (:func:`_branch`), on 1.4.0.

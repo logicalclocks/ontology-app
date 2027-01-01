@@ -226,7 +226,7 @@ from auto_ontology.documents.extraction import (
 )
 from auto_ontology.documents.extract import reading_order
 from auto_ontology.dal.document_requests import PASSAGES, STATEMENTS
-from auto_ontology.documents.items import GLOSSARY, GUIDE, term_id
+from auto_ontology.documents.items import EXTRACTED_KINDS, term_id
 from auto_ontology.documents.writes import DocumentInfo
 from auto_ontology.hopsworks.config import (
     AUTO_KINDS,
@@ -1247,7 +1247,7 @@ def extract_and_write(
         i: row
         for i, row in rows.items()
         if row.status == "read"
-        and {GLOSSARY, GUIDE} & set(_kinds(row))
+        and EXTRACTED_KINDS & set(_kinds(row))
         and i not in run.deleted
     }
     done = graph.extracted()

@@ -145,6 +145,8 @@
 	"exploration.statementCard.label": "{kind} {title}",
 	"exploration.statementCard.showing": "Showing info on this {kind}",
 	"exploration.statementCard.statements": "Statements",
+	"exploration.review.legend": "Review state",
+	"exploration.review.toReview": "Extracted, to review",
 	"exploration.taxonomy.broader": "{how} (broader)",
 	"exploration.taxonomy.empty": "No IS_A or PART_OF yet.",
 	"exploration.taxonomy.emptyEditable": "No IS_A or PART_OF yet: ask in Commands, such as Backorder is a kind of Order line.",

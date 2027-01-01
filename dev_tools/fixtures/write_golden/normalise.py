@@ -48,7 +48,7 @@ _INTEGRITY_REASONS = {
 
 #: relate's refusals of a schema constraint, as the same reasons: a uniqueness
 #: constraint or a node key that two nodes would share, and a node key or an
-#: existence constraint missing a property (relate 1.4.0's wording).
+#: existence constraint missing a property (the wording of relate 1.4.0 to 1.7.0).
 _RELATE_CONSTRAINT = re.compile(
     r"ConstraintValidationFailed: `[^`]+` (uniqueness|requires properties)"
 )

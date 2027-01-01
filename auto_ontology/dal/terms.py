@@ -307,10 +307,15 @@ def update_term(
     set_owner: bool = False,
     modified_by: str | None = None,
     touch: bool = False,
+    synonyms: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Update a Term and return ``{id, name, description, name_certified,
     description_certified, owner_id, old_name}``, or ``None`` when it is
     missing.
+
+    *synonyms* replace the Term's. One a document added that is left out is
+    no longer the document's, and the next documents run adds it again while
+    the document says it.
 
     A ``None`` argument leaves its property alone; *owner_id* is written,
     ``None`` clearing it, only with *set_owner*. *touch* marks a person's edit
@@ -349,11 +354,19 @@ def update_term(
 
     with graph_transaction():
         previous = cypher.read(
-            "MATCH (t:Term {id: $term_id}) RETURN t.name AS name", term_id=term_id
+            "MATCH (t:Term {id: $term_id})\n"
+            "RETURN t.name AS name, t.document_synonyms AS added",
+            term_id=term_id,
         )
         if not previous:
             return None
         old_name = previous[0]["name"]
+        if synonyms is not None:
+            kept = list(dict.fromkeys(s.strip() for s in synonyms if s.strip()))
+            values["synonyms"] = kept
+            values["document_synonyms"] = [
+                s for s in previous[0]["added"] or () if s in kept
+            ] or None
 
         rows = cypher.write(
             "MATCH (t:Term {id: $term_id})\n"

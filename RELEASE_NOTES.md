@@ -8,6 +8,15 @@ SPDX-License-Identifier: Apache-2.0
 
 This project is derived from NVIDIA Auto-Ontology, whose own release notes and text-to-SQL benchmarks (BEAVER, BIRD-Interact) are on the [upstream releases page](https://github.com/NVIDIA/auto-ontology/releases). These notes cover what changed for Hopsworks and what the changes measure. The work up to HWORKS-3940 was done in a fork of the upstream repository and imported here without its history.
 
+## HWORKS-3744: the chat agent works with tools
+
+- **A turn is an agent on the system's `llm`**, the model the app plans with, built on deepagents. It asks the app's planner for the data, reads the graph with Cypher, searches the ontology, lists and reads tables and metrics from the semantic layer as the member who asks, and keeps files in a directory of the conversation's own. It runs no commands. While the model cannot be reached, the app's chat answers alone, as before.
+- **It changes the ontology for the member who asks**, within their role: the operations of the Taxonomy, Processes and Terms views, a Term's synonyms, acronyms and the context files, each change in a generation of its own that a restore undoes. Tags and the rules that set them are not among them. It reads a context file as it is before it replaces or deletes it, and an answer names a change the app did not confirm.
+- **What every member's answers follow changes once the member confirms it.** A change to `AGENTS.md`, a skill, a policy or a rule of a policy document opens a dialog with the answer that proposes it, which shows the lines it removes and adds, with **Confirm**, **Discard** and **Later**. The agent has no way to confirm it. A proposal is kept for a day, and is refused once somebody else changed the file or the rule. Guides and the ontology's items change at once, as before.
+- **Context files.** `AGENTS.md`, skills, policies and guides are written on **Settings > Context** or by the agent, kept in the graph, and written with Markdown views of the ontology into every project copy, where the agent reads them. The views mark what nobody has certified with `[not reviewed]`, and **Data > Context** says that they are generated.
+- **Policy documents.** A document can be a `policy`: it is read as a guide is, and its business rules, with the policies of the context files, are in the agent's prompt on every turn. A policy grants no access.
+- **Every answer ends with where it came from**, worked out from the tools the turn called, with the figures no tool gave. The items used by the answers members marked wrong are listed for review on **Settings > Context**.
+
 ## HWORKS-4265: the semantic layer on MetricFlow v2
 
 Branch `HWORKS-4265`. Needs a Hopsworks whose semantic layer runs MetricFlow v2 and whose app proxy sends member tokens to apps with semantic access.
@@ -42,6 +51,7 @@ Fork branch `HWORKS-3744`, upstream `v1.3.0` and `main` merged.
 - **Provenance** on every node and relationship: source, reference, time, who, generation.
 - **Compile progress** on the Semantic Compilation settings page: the stage, the tables done and the time running.
 - **relate 1.5.0, and the upgrade of a system built on 1.4.0.** relate 1.5.0 opens a store that 1.4.0 wrote read-only only after a writable open, and a checkpoint is never written again, so the first writer on 1.5.0 publishes the head of each store again with the same content (`store/upgrade.py`): the app before it serves, or a job right after its check-out. The app waits 30 s for a job's lease and then serves the head that job published, or does not start. A restore of a checkpoint 1.4.0 wrote publishes it the same way, the project's copy is built from the new generation, and a reader refuses a checkpoint 1.4.0 wrote with a message that names the upgrade, where relate's own message names a writable open, which would change an accepted checkpoint.
+- **relate 1.7.0.** It reads the checkpoints and copies relate 1.5.0 wrote as they are, so a system built on 1.5.0 needs no step of its own, and writes store format 9, which 1.5.0 refuses. Once an app or a job on 1.7.0 has published, the system is not moved back, and a terminal or a cloned environment still on 1.5.0 no longer opens its checkpoints.
 - **Dashboard.** Members who may chat keep answers that ran a semantic query as tiles of one shared dashboard, each its chart or table, refreshed by running the query again through the semantic layer with no model call, and opened to show the query, its SQL and the conversation it came from.
 
 ### Benchmarks
@@ -108,10 +118,11 @@ On relate 1.5.0 every read passes its threshold too: two rounds on the same mach
 
 A read in the app's process takes 1.0 ms at the median with no write running (1.2 ms at the 95th percentile).
 
+On relate 1.7.0 the catalog, terms and exploration reads were timed against 1.5.0 on the same machine under load average 5 to 37, two rounds of 20 runs each, the fastest run of each read compared, since the load moves the medians. Every read is within its threshold, and each that differs by more than 1.3 times is faster on 1.7.0: `list_certified` of 300, 25.9 to 9.4 ms; `fetch_column_attribute_columns_map` of 100, 25.9 to 5.3 ms; `fetch_semantic_exploration_graph` of a database, 98.5 to 52.7 ms; `find_unlinked_fk_columns` of a database, 357 to 206 ms.
+
 During ten writes, a read in the app's process takes 0.4 ms at the median and 0.6 ms at the 95th percentile on relate 1.5.0, which gives up the interpreter lock while a store opens and closes; measured beside it on relate 1.4.0, which kept the lock, the read waited for the writes' opens and closes: 129 ms and 308 ms (`store/tests/serving_timing.py`).
 
 ### Known limits
 
-- Deleting the relationships of one node takes time quadratic in their number, in relate 1.5.0 as in 1.4.0: 20,000 take 3.2 s, against 0.74 s to create them; measured side by side with a plain Cypher delete, both take 3.3 to 3.7 s for 20,000 and 0.2 s for 5,000.
 - A system moves to relate 1.5.0 while none of its jobs runs: a job on relate 1.4.0 holds the lease and publishes checkpoints relate 1.5.0 does not open read-only, and relate 1.4.0, in a terminal or an environment cloned before the upgrade, does not open what relate 1.5.0 publishes.
 - Resolve lists a term's embedding keys by reading the vector feature group, which returns every embedding and at most 10,000 of them.

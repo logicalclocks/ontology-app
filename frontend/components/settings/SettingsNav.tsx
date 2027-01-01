@@ -22,6 +22,11 @@ const NAV_ITEMS: NavItem[] = [
 	{ labelKey: 'common.settingsNav.agent', href: '/settings/agent-settings' },
 	{ labelKey: 'common.settingsNav.language', href: '/settings/language' },
 	{
+		labelKey: 'common.settingsNav.context',
+		href: '/settings/context',
+		permission: Permission.CatalogEdit,
+	},
+	{
 		labelKey: 'common.settingsNav.cypher',
 		href: '/settings/cypher',
 		permission: Permission.CypherQuery,

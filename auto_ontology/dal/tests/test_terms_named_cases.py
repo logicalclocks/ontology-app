@@ -530,9 +530,6 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "fetch_term_table_pairs(terms)": lambda: terms.fetch_term_table_pairs(
             term_ids=[term]
         ),
-        "fetch_term_table_pairs(database)": lambda: terms.fetch_term_table_pairs(
-            database_name="shop"
-        ),
         "fetch_related_terms_counts(ids)": lambda: terms.fetch_related_terms_counts(
             term_ids=[term]
         ),
@@ -601,7 +598,13 @@ def test_the_reads_of_everything_are_the_ones_that_scan(job: Writer) -> None:
     ids = _hub_world()
     column = ids["orders.customer_id"]
     assert support.scans(job, lambda: terms.fetch_term_zones_map(None))
-    assert support.scans(job, terms.fetch_column_attribute_counts)
+    # Every semantic Term with its tables: relate's planner starts from either.
+    assert all(
+        scan.startswith("Expand (x:Table)-[:REPRESENTS]->(t:Term)")
+        for scan in support.scans(
+            job, lambda: terms.fetch_term_table_pairs(database_name="shop")
+        )
+    )
     for read in (
         lambda: attributes.fetch_value_key_candidates("shop"),
         lambda: attributes.fetch_semantic_fk_ends("shop"),

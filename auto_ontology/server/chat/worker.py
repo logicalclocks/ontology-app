@@ -143,7 +143,7 @@ def _graph_of(pinned: Pinned | None) -> Iterator[None]:
     from auto_ontology.store import context
     from auto_ontology.vectors.remote import RemoteVectors
 
-    # As the app's graph service does: relate 1.5.0 otherwise loads on a pool
+    # As the app's graph service does: relate otherwise loads on a pool
     # of threads, one per core, that stays after the open.
     os.environ.setdefault("RELATE_LOAD_THREADS", "1")
     vectors = None if pinned.vectors is None else RemoteVectors(pinned.vectors)

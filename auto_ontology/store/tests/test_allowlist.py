@@ -88,9 +88,10 @@ def test_every_relationship_type_is_copied_or_withheld() -> None:
 def test_the_copy_holds_what_section_4_counted_and_no_provenance() -> None:
     properties = [name for names in ALLOWLIST.nodes.values() for name in names]
 
+    # ContextFile (HWORKS-3744) is the 17th label, with 8 properties.
     assert (len(ALLOWLIST.nodes), len(properties), len(ALLOWLIST.relationships)) == (
-        16,
-        121,
+        17,
+        129,
         17,
     )
     assert not set(properties) & set(provenance.PROPERTIES)

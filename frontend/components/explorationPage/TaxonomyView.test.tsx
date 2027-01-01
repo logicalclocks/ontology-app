@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderInRouter } from '@/test/renderWithMe';
 import { commandsApi } from '@/api/commands';
+import { ReviewState } from '@/enums/documents';
 import { link, node } from '@/test/documents';
 import type { DocumentGraph, DocumentItem } from '@/types/documents';
 import { taxonomyLayout, TaxonomyView } from './TaxonomyView';
@@ -121,11 +122,54 @@ describe('the Taxonomy view', () => {
 				onOpenTerm={vi.fn()}
 			/>,
 		);
-		fireEvent.click(screen.getAllByRole('button', { name: 'Backorder From documents' })[0]);
+		fireEvent.click(
+			screen.getAllByRole('button', { name: 'Backorder Extracted From documents' })[0],
+		);
 		expect(screen.getByRole('button', { name: 'Certify Backorder' })).toBeTruthy();
 		expect(
 			screen.getByRole('button', { name: 'Reject Backorder is a kind of Order line' }),
 		).toBeTruthy();
+	});
+
+	it('marks each Term and relationship as certified, to review or rejected', () => {
+		const decided: Record<string, ReviewState> = {
+			't-line': ReviewState.Certified,
+			't-pick': ReviewState.Rejected,
+			'PART_OF-t-line-t-ship': ReviewState.Certified,
+			'PART_OF-t-pick-t-ship': ReviewState.Rejected,
+		};
+		const { container } = renderInRouter(
+			<TaxonomyView
+				graph={graph}
+				resolve={(found) => ({ ...found, state: decided[found.id] ?? found.state })}
+				canDecide={false}
+				onDecided={vi.fn()}
+				onOpenTerm={vi.fn()}
+			/>,
+		);
+		const box = (name: RegExp) => screen.getAllByRole('button', { name })[0];
+		const [line] = screen.getAllByRole('button', { name: /^Order line/ });
+		expect(within(line).getByRole('img', { name: 'Certified' })).toBeTruthy();
+		expect(line.className).not.toMatch(/border-dashed|border-dotted/);
+		expect(line.className).toContain('border-(--node-term)');
+		const back = box(/^Backorder/);
+		expect(within(back).getByRole('img', { name: 'Extracted' })).toBeTruthy();
+		expect(back.className).toContain('border-dashed border-warning');
+		const pick = box(/^Pick list/);
+		expect(within(pick).getByRole('img', { name: 'Rejected' })).toBeTruthy();
+		expect(pick.className).toContain('border-dotted');
+		// A Term from data is no statement of a document: it has no mark.
+		const order = box(/^Sales order/);
+		expect(within(order).queryByRole('img')).toBeNull();
+
+		const dashes = [...container.querySelectorAll('svg.pointer-events-none > g > path')].map(
+			(path) => path.getAttribute('stroke-dasharray'),
+		);
+		// Under Sales order: Order line (to review), Backorder (to review);
+		// under Shipment: Order line (certified), Backorder, Pick list (rejected).
+		expect(dashes).toEqual(['5 4', '5 4', null, '5 4', '2 3']);
+		const legend = screen.getByRole('list', { name: 'Review state' });
+		expect(legend.textContent).toBe('CertifiedExtracted, to reviewRejected');
 	});
 
 	it('says there is no IS_A or PART_OF yet, and where to ask for one when the member may', () => {

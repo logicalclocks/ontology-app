@@ -30,10 +30,10 @@ describe('NavRail', () => {
 		]);
 	});
 
-	it('hides History and Settings from an editor, whose documents are under Data', () => {
+	it('hides History from an editor, and shows Settings for its Context tab', () => {
 		renderWithMe(<NavRail />, EDITOR);
 		expect(visibleLinks()).not.toContain('History');
-		expect(visibleLinks()).not.toContain('Settings');
+		expect(visibleLinks()).toContain('Settings');
 		expect(visibleLinks()).toContain('Data');
 		expect(visibleLinks()).toContain('Chat');
 		expect(visibleLinks()).toContain('Dashboard');

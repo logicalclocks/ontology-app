@@ -20,9 +20,12 @@ import relate
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.agent import link
 from auto_ontology.graph import reader
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz, graph_binding
+from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 from auto_ontology.server.graph import query
 from auto_ontology.server.graph import router as graph
@@ -376,9 +379,10 @@ def test_the_procedures_that_read_are_called_at_any_depth(ask) -> None:
 def test_relate_itself_refuses_load_csv_and_has_no_option_for_it(
     tmp_path: Path,
 ) -> None:
-    """relate 1.5.0, without ``RELATE_LOAD_CSV_DIR``, reads no local or
+    """relate 1.7.0, without ``RELATE_LOAD_CSV_DIR``, reads no local or
     remote file; its ``connect`` takes no option for that or for
-    procedures, so :func:`query.check` refuses them too."""
+    procedures, so :func:`query.check` refuses them too. ``create`` says
+    whether the open may create the store."""
     relate.connect(str(tmp_path / "store")).close()
     db = relate.connect(str(tmp_path / "store"), read_only=True)
     try:
@@ -395,6 +399,7 @@ def test_relate_itself_refuses_load_csv_and_has_no_option_for_it(
         "namespace",
         "read_only",
         "preview",
+        "create",
     }
 
 
@@ -442,7 +447,7 @@ def test_relate_materialises_a_subquery_so_wrapping_bounds_nothing(
     tmp_path: Path,
 ) -> None:
     """Why the cap is a ``LIMIT`` appended and not the statement wrapped in
-    ``CALL () { ... } RETURN * LIMIT n``: relate 1.5.0 builds the whole
+    ``CALL () { ... } RETURN * LIMIT n``: relate 1.7.0 builds the whole
     subquery first, and refuses one whose ``RETURN`` is not aliased."""
     relate.connect(str(tmp_path / "store")).close()
     db = relate.connect(str(tmp_path / "store"), read_only=True)
@@ -613,7 +618,6 @@ def seen(tmp_path: Path) -> Iterator[_Seen]:
             "LIMIT 4000000 is above the 10 rows asked for",
         ),
         ("CALL db.labels()", "give a procedure call YIELD and RETURN"),
-        ("CALL () { UNWIND range(1, 10) AS n RETURN n }", "ends with RETURN"),
         ("MATCH (t:Term) RETURN t LIMIT $rows", "without a LIMIT of its own"),
     ],
 )
@@ -629,6 +633,18 @@ def test_a_statement_that_cannot_take_the_limit_is_refused_unrun(
         f"EXPLAIN\n{statement}\nLIMIT 11",
         f"EXPLAIN\n{statement}",
     ]
+
+
+def test_relate_refuses_a_subquery_that_answers_no_clause_after_it(
+    ask, seen: _Seen
+) -> None:
+    statement = "CALL () { UNWIND range(1, 10) AS n RETURN n }"
+
+    with pytest.raises(relate.ProgrammingError, match="must conclude with RETURN"):
+        query.run(seen, statement, None, 10)
+
+    assert all(s.startswith("EXPLAIN\n") for s in seen.statements)
+    assert ask(OWNER, statement).status_code == 400
 
 
 def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_written(
@@ -674,6 +690,8 @@ KEYWORD_NAMED_UNIONS = [
         "RETURN {desk: 'wwi'} AS m UNION RETURN {desk: 'order'} AS m",
         "RETURN count(*) AS n /* the desk */ UNION ALL RETURN 2 AS n",
         "CALL () { RETURN 1 AS n } RETURN n UNION RETURN 2 AS n",
+        f"RETURN 1 AS n LIMIT 1 NEXT {FOUR_ROWS}",
+        f"CALL () {{ RETURN 1 AS n }} RETURN n LIMIT 1 NEXT {FOUR_ROWS}",
         *KEYWORD_NAMED_UNIONS,
         *(f"{union} LIMIT 1" for union in KEYWORD_NAMED_UNIONS),
     ],
@@ -701,6 +719,11 @@ def test_a_union_of_the_statements_own_branches_is_refused(
         (
             "CALL () { RETURN 'order' AS desk UNION ALL RETURN 'line' AS desk } "
             "RETURN desk ORDER BY desk",
+            [["line"], ["order"]],
+        ),
+        (
+            "CALL () { CALL () { RETURN 'order' AS desk UNION RETURN 'line' AS desk } "
+            "RETURN desk } RETURN desk ORDER BY desk",
             [["line"], ["order"]],
         ),
         ("UNWIND [2] AS union RETURN union AS n", [[2]]),
@@ -881,7 +904,7 @@ def test_a_variable_named_call_before_an_operator_and_a_parenthesis_runs(
 
 
 def test_only_a_limit_last_in_the_top_operators_details_caps_the_rows() -> None:
-    """relate 1.5.0 lists a grouping key named ``limit`` among the
+    """relate 1.7.0 lists a grouping key named ``limit`` among the
     operator's details, before ``aggregation``."""
     grouped = "3 item(s), keys: limit, skip, aggregation"
     assert not query._limited({"operator": "EagerAggregation", "details": grouped})
@@ -1051,3 +1074,62 @@ def test_the_app_owner_is_the_member_whose_home_the_app_names(
     assert identity.app_owner() == "meb10000"
     monkeypatch.delenv(identity.HOME_ENV)
     assert identity.app_owner() is None
+
+
+def _by_agent(who: str, key: str) -> dict[str, str]:
+    """The headers of the agent's request for ``who``, whose page is live."""
+    session = turns.keep(who, f"token-of-{who}")
+    return {**link.sign(who, key), link.SESSION_HEADER: session}
+
+
+def test_the_chat_agent_reads_the_served_graph_for_whoever_may_chat(
+    app: FastAPI, copied: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Data scientist reads it through the agent and not by themselves; an
+    Observer, who may not chat, reads nothing through the agent either."""
+    key = "ab" * 32
+    monkeypatch.setattr(agent_chat, "key", lambda: key)
+    client = TestClient(app)
+
+    def asked(who: str, **body: Any) -> Any:
+        return client.post(
+            "/api/graph/query",
+            json={"query": COUNT_RULES, **body},
+            headers=_by_agent(who, key),
+        )
+
+    read = asked(SARA)
+    assert read.status_code == 200, read.text
+    assert (read.json()["store"], read.json()["rows"]) == ("graph", [[1]])
+    assert asked(SARA, store="copy").json()["rows"] == [[0]]
+
+    refused = asked(OLLE)
+    assert refused.status_code == 403
+    assert "cypher:query" in refused.json()["detail"]
+    assert asked("stranger").status_code == 403
+
+    no_session = client.post(
+        "/api/graph/query",
+        json={"query": COUNT_RULES},
+        headers=link.sign(SARA, key),
+    )
+    assert no_session.status_code == 401
+
+    forged = client.post(
+        "/api/graph/query",
+        json={"query": COUNT_RULES},
+        headers=_by_agent(SARA, "cd" * 32),
+    )
+    assert forged.status_code == 401
+
+
+def test_the_chat_agents_signature_opens_no_other_graph_route(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "ab" * 32
+    monkeypatch.setattr(agent_chat, "key", lambda: key)
+    client = TestClient(app)
+
+    for method, path in (("GET", "/api/graph/stores"), ("POST", "/api/graph/restore")):
+        refused = client.request(method, path, headers=_by_agent(ANNA, key))
+        assert refused.status_code == 401, (path, refused.text)

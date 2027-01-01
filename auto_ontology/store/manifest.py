@@ -37,8 +37,10 @@ MANIFEST_NAME = "publication.json"
 MANIFEST_VERSION = 1
 
 #: The store formats the pinned relate is known to open, from opening real
-#: checkpoints: relate's version and its store format move separately.
-KNOWN_STORE_FORMATS = frozenset({5})
+#: checkpoints: relate's version and its store format move separately. relate
+#: 1.4.0 and 1.5.0 wrote 5, and 1.7.0 writes 9, which 1.5.0 refuses: once an
+#: app on it has published, the app on an older relate no longer opens the head.
+KNOWN_STORE_FORMATS = frozenset({5, 9})
 
 _RELATE_MANIFEST = "manifest.json"
 _READ_BYTES = 1 << 20

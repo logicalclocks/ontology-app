@@ -41,6 +41,7 @@ import type { DocumentItem, DocumentSummary, DocumentsEntryView } from '@/types/
 const KIND_LABEL: Record<DocumentKind, TextKey> = {
 	[DocumentKind.Glossary]: 'documents.kind.glossary',
 	[DocumentKind.Guide]: 'documents.kind.guide',
+	[DocumentKind.Policy]: 'documents.kind.policy',
 	[DocumentKind.Other]: 'documents.kind.other',
 };
 

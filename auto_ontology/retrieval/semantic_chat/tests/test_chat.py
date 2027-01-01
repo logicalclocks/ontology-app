@@ -16,9 +16,14 @@ from typing import Any
 
 import pytest
 
-from auto_ontology.hopsworks.semantic_project import QueryRequest, TimeRange
+from auto_ontology.hopsworks.semantic_project import Project, QueryRequest, TimeRange
 from auto_ontology.hopsworks.tests.semantic_fakes import compiled
-from auto_ontology.retrieval.semantic_chat.chat import MAX_ROWS, REPAIRS
+from auto_ontology.retrieval.semantic_chat.chat import (
+    MAX_ROWS,
+    REPAIRS,
+    _default_held,
+)
+from auto_ontology.retrieval.semantic_chat.plan import SemanticPlan
 from auto_ontology.retrieval.semantic_chat.tests.support import (
     MEMBER,
     TOKEN,
@@ -598,6 +603,112 @@ def test_a_period_is_a_whole_word_of_the_question() -> None:
     assert executed(fake) == [
         "SELECT AGG(order_count) AS order_count FROM sales_orders"
     ]
+
+
+def _backordered() -> SemanticPlan:
+    return reply(
+        metrics=[ORDERS],
+        filters=[("status", "=", '"Backordered"')],
+        counts="Order",
+    )
+
+
+def test_a_filter_on_a_value_no_row_has_is_repaired_and_never_answers_0() -> None:
+    fake, _ = wwi_system()
+    looked_up: list[str] = []
+
+    def held(project: Project, sent: str) -> set[str]:
+        assert project.bound
+        looked_up.append(sent)
+        return set()
+
+    ask = FakeAsk([_backordered(), reply("no_metric_fits", draft=None)])
+    answer = result(
+        events(chat(fake, ask, held=held), "How many orders are backordered?")
+    )
+
+    assert looked_up == [
+        "SELECT status AS status FROM sales_orders WHERE status = 'Backordered' "
+        "GROUP BY 1 LIMIT 1"
+    ]
+    assert "no row has 'Backordered' as its status" in ask.prompt(1)
+    assert answer["semantic_query"]["kind"] == "no_metric_fits"
+    assert executed(fake) == []
+
+    ask = FakeAsk([_backordered() for _ in range(REPAIRS + 1)])
+    answer = result(
+        events(chat(fake, ask, held=held), "How many orders are backordered?")
+    )
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert "no row has 'Backordered' as its status." in answer["response"]
+    assert "never filter" not in answer["response"]
+
+
+def _either(*values: str) -> SemanticPlan:
+    return reply(
+        metrics=[ORDERS], filters=[("status", "IN", json.dumps(values))], counts="Order"
+    )
+
+
+def test_every_value_of_a_filter_is_looked_up() -> None:
+    """One value that rows have says nothing of the others."""
+    fake, _ = wwi_system()
+    looked_up: list[str] = []
+
+    def held(project: Project, sent: str) -> set[str]:
+        looked_up.append(sent)
+        return {"Delivered", "Backorder"}
+
+    ask = FakeAsk(
+        [_either("Delivered", "Backordered"), _either("Delivered", "Backorder")]
+    )
+    answer = result(events(chat(fake, ask, held=held), "Delivered or backordered?"))
+
+    assert looked_up[0] == (
+        "SELECT status AS status FROM sales_orders WHERE status IN "
+        "('Delivered', 'Backordered') GROUP BY 1 LIMIT 2"
+    )
+    assert "no row has 'Backordered' as its status" in ask.prompt(1)
+    assert "'Delivered'" not in ask.prompt(1).split("no row has")[1].split(":")[0]
+    assert len(executed(fake)) == 1
+    assert "no row has" not in answer["response"].lower()
+
+
+def test_a_value_the_question_names_that_no_row_has_is_said_in_the_answer() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk([_either("Delivered", "Lost") for _ in range(2)])
+
+    answer = result(
+        events(
+            chat(fake, ask, held=lambda project, sent: {"Delivered"}),
+            "How many orders were delivered or lost?",
+        )
+    )
+
+    assert answer["semantic_query"]["kind"] == "metric_query"
+    assert answer["response"].endswith("\n\nNo row has 'Lost' as its status.")
+    assert len(executed(fake)) == 1
+
+
+def test_a_value_that_cannot_be_looked_up_is_queried() -> None:
+    def held(project: Project, sent: str) -> set[str]:
+        raise RuntimeError("Trino is away")
+
+    fake, _ = wwi_system()
+    events(chat(fake, FakeAsk([_backordered()]), held=held), "Backordered?")
+
+    assert len(executed(fake)) == 1
+
+
+def test_a_value_is_looked_up_as_the_member_who_asks() -> None:
+    fake, _ = wwi_system()
+    fake.rows = lambda statement: [{"status": "Backordered"}]
+
+    events(chat(fake, FakeAsk([_backordered()]), held=_default_held), "Backordered?")
+
+    looked_up, asked = [c for c in fake.gateway_calls() if c[0] == "execute"]
+    assert looked_up[1] == asked[1] == TOKEN
+    assert looked_up[2].endswith("LIMIT 1") and "AGG(" in asked[2]
 
 
 def test_a_refusal_of_the_compile_is_given_back_and_the_repair_runs() -> None:

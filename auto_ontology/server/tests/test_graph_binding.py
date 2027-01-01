@@ -44,10 +44,23 @@ _ALIAS_DECISION = (
 EXCEPTIONS: dict[str, str] = {
     "GET /api/agent-chat": "whether this process runs the agent's chat server",
     "POST /api/agent-chat/turn": "the member tokens this process keeps in memory",
+    "POST /api/agent/semantic": "reads the semantic layer only",
     "GET /api/analytics": "reads the chat files only",
     "GET /api/ui/messages": "the UI's catalog, read as the app started",
     "GET /api/chat/watch": "the chat runs this process holds",
     "POST /api/chat/cancel": "the chat runs this process holds",
+    "GET /api/context/review": "reads the agent's feedback and traces in Hopsworks",
+    "GET /api/context/tree": "reads the files of the newest project copy",
+    "GET /api/context/tree/file": "reads the files of the newest project copy",
+    "DELETE /api/agent/changes/{}": "the changes this process holds",
+    "POST /api/agent/changes/{}/confirm": (
+        "claims the change before its write, and holds it again when that fails"
+    ),
+    "POST /api/agent/context": "writes a guide only, and else reads",
+    "POST /api/agent/operations": (
+        "resolves the names in its own write and publishes it once, as "
+        "POST /api/commands/apply does"
+    ),
     "POST /api/chat/completions": (
         _POST_READS + "; the transcript is in the chat files"
     ),

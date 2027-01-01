@@ -40,6 +40,8 @@ Opened = list[tuple[str, bool, relate.Connection]]
 #: them, each a closed store with the ``publication.json`` it was published
 #: with (``dev_tools/relate_1_4_checkpoints.py``).
 RELATE_1_4 = Path(__file__).parent / "fixtures" / "relate-1.4.0"
+#: The same as relate 1.5.0 wrote them, which later relates open as they are.
+RELATE_1_5 = Path(__file__).parent / "fixtures" / "relate-1.5.0"
 
 
 def lineage_at(

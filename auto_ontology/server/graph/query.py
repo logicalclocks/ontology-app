@@ -12,7 +12,7 @@ that has one, which leaves out what an Observer may not see
 refuses a statement that writes. Earlier generations and the vectors store
 are not offered.
 
-relate 1.5.0 materialises every row of a statement before the first is
+relate 1.7.0 materialises every row of a statement before the first is
 fetched, and a statement wrapped as ``CALL () { ... } RETURN * LIMIT n`` too,
 inside the subquery. So a statement runs with ``LIMIT <limit + 1>``
 appended, which stops the work at the rows asked for when the plan
@@ -23,14 +23,14 @@ own branches, the last of which alone it caps, is refused before it runs,
 and so is any other statement (:func:`_execute`). One deadline bounds the
 statement and the conversion of its rows.
 
-relate 1.5.0 refuses ``LOAD CSV`` of a local file unless
+relate 1.7.0 refuses ``LOAD CSV`` of a local file unless
 ``RELATE_LOAD_CSV_DIR`` names a directory, and of a remote source, which
 its Python API cannot enable; that API has no option that turns off file
 import or procedures. So ``LOAD CSV`` and a call of any procedure but those
 that read the graph (:data:`READ_PROCEDURES`) are refused where the plan
-shows them (:func:`_judged`), and, since it shows no subquery's clauses,
-wherever the statement holds them, read as relate reads it, without its
-comments and string literals (:func:`check`).
+shows them (:func:`_judged`), and, since it does not show every subquery's
+clauses, wherever the statement holds them, read as relate reads it,
+without its comments and string literals (:func:`check`).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ ANSWER_BYTES = 2 * 1024 * 1024
 #: Each reader holds the whole copy in memory: one, and statements queue.
 COPY_READERS = 1
 
-#: The procedures of relate 1.5.0 a statement may call: those that read the
+#: The procedures of relate 1.7.0 a statement may call: those that read the
 #: graph, its schema and its indexes, and the engine's version.
 READ_PROCEDURES = frozenset(
     {
@@ -145,8 +145,9 @@ def check(statement: str) -> str:
     are joined by dots, or by one name and ``(`` unless that name is a
     word of Cypher's (:data:`_CYPHER_WORDS`), as after a variable named
     ``call``. What a comment or a string literal holds is not read.
-    Inside a subquery this is the only check: relate's plan does not show
-    a subquery's clauses (:func:`_judged`)."""
+    Inside an ``EXISTS``, ``COUNT`` or ``COLLECT`` subquery this is the
+    only check: relate's plan does not show its clauses
+    (:func:`_judged`)."""
     tokens = list(_tokens(statement))
     for at, token in enumerate(tokens):
         if _is(token, "LOAD") and at + 1 < len(tokens) and _is(tokens[at + 1], "CSV"):
@@ -195,7 +196,7 @@ _CYPHER_WORDS = frozenset(
 
 def _tokens(statement: str) -> Iterator[tuple[str, str]]:
     """The words, quoted names, string literals and symbols of
-    ``statement`` as relate 1.5.0 splits it, without comments, and each
+    ``statement`` as relate 1.7.0 splits it, without comments, and each
     string literal as an empty one: a ``//`` comment ends at a newline
     only, a ``/* */`` one does not nest, a backslash escapes the next
     character of a string, and a doubled backtick is one backtick of a
@@ -248,7 +249,7 @@ def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
     from ``at`` joined by dots, when there are several, or the one when
     ``(`` follows it and it is not a word of :data:`_CYPHER_WORDS`;
     ``None`` otherwise, as for a ``CALL { }`` or ``CALL ( ) { }`` subquery
-    and a variable named ``call`` in an expression. relate 1.5.0 names
+    and a variable named ``call`` in an expression. relate 1.7.0 names
     every procedure with a dot, and calls one without ``(`` only as the
     whole statement, which takes no appended ``LIMIT``."""
     start = at
@@ -295,16 +296,18 @@ def _plan(
 def _judged(top: Mapping[str, Any]) -> Mapping[str, Any]:
     """``top`` once no operator of the plan under it is a ``UNION`` of the
     statement's own branches, a ``LOAD CSV`` or a call of a procedure not
-    in :data:`READ_PROCEDURES`. Raises :class:`Refused`. relate 1.5.0 shows
-    a ``CALL { }`` subquery as one operator without its clauses, an
-    ``EXISTS``, ``COUNT`` or ``COLLECT`` subquery not at all, and a call
-    of ``apoc.*`` or ``db.create.*`` as a subquery: :func:`check` reads
-    those."""
-    found = [top]
+    in :data:`READ_PROCEDURES`. Raises :class:`Refused`. relate 1.7.0 shows
+    the clauses of a ``CALL { }`` subquery under its operator, where a
+    ``UNION`` is the subquery's and the ``LIMIT`` after it caps its rows;
+    an ``EXISTS``, ``COUNT`` or ``COLLECT`` subquery not at all, and a
+    call of ``db.create.*`` as a subquery without its name: :func:`check`
+    reads those. A stage after ``NEXT`` is shown under the one before it,
+    whose own ``LIMIT`` does not cap a ``UNION`` there."""
+    found = [(top, False)]
     while found:
-        operator = found.pop()
+        operator, in_subquery = found.pop()
         name = str(operator.get("operator") or "")
-        if name.startswith("Union"):
+        if name.startswith("Union") and not in_subquery:
             raise Refused(_UNION_REFUSED)
         if "LoadCSV" in name:
             raise Refused(_LOAD_CSV_REFUSED)
@@ -312,13 +315,14 @@ def _judged(top: Mapping[str, Any]) -> Mapping[str, Any]:
             called = str(operator.get("details") or "").split("(", 1)[0].strip()
             if called not in READ_PROCEDURES:
                 raise Refused(_procedure_refused(called))
-        found.extend(operator.get("children") or [])
+        in_subquery = in_subquery or name == "CallSubquery"
+        found.extend((under, in_subquery) for under in operator.get("children") or [])
     return top
 
 
 def _limited(top: Mapping[str, Any]) -> bool:
     """Whether a ``LIMIT`` caps what the plan's top operator answers, all
-    the rows of the statement. relate 1.5.0 writes it as the last of the
+    the rows of the statement. relate 1.7.0 writes it as the last of the
     operator's details, ``limit``, without its rows; a grouping key named
     ``limit`` is listed before ``aggregation``."""
     details = str(top.get("details") or "")

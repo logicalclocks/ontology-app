@@ -6,6 +6,12 @@ import { useMemo, useState } from 'react';
 import { Icon, IconName } from '@/common/icons';
 import { CommandPanel } from '@/components/commands/CommandPanel';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
+import {
+	ReviewLegend,
+	reviewBorder,
+	ReviewStateMark,
+	reviewStroke,
+} from '@/components/documents/ReviewStateMark';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
 import { t } from '@/lib/i18n';
@@ -184,6 +190,7 @@ export const TaxonomyView = ({
 	return (
 		<div className="flex h-full min-h-0 gap-4 px-4 pb-4 pt-20">
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+				{layout.boxes.length > 0 && <ReviewLegend />}
 				<div
 					className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-card/80"
 					aria-label={t('exploration.views.taxonomy')}
@@ -210,24 +217,22 @@ export const TaxonomyView = ({
 							{layout.boxes.map((box) => {
 								const parent = box.parentKey ? byKey.get(box.parentKey) : null;
 								if (parent == null || box.relation == null) return null;
+								const stroke = reviewStroke(linkState(box.relation));
 								return (
 									<g key={box.key}>
 										<path
 											d={connector(parent, box)}
 											fill="none"
-											className="stroke-primary"
-											strokeOpacity={
-												linkState(box.relation) === ReviewState.Rejected
-													? 0.3
-													: 0.85
-											}
+											className={stroke.lineClass}
+											strokeOpacity={stroke.opacity}
+											strokeDasharray={stroke.dash}
 											strokeWidth={1.5}
 										/>
 										<text
 											x={box.x - COL_GAP / 4}
 											y={box.y + BOX_H / 2 - 5}
 											textAnchor="middle"
-											className="fill-muted-foreground text-[10px]"
+											className={`${stroke.textClass} text-[10px]`}
 										>
 											{statementLabel(box.relation)}
 										</text>
@@ -238,6 +243,7 @@ export const TaxonomyView = ({
 						{layout.boxes.map((box) => {
 							const isSelected = box.term.id === selectedId;
 							const fromDocuments = box.term.source === 'document';
+							const state = stateOf(box.term);
 							return (
 								<button
 									key={box.key}
@@ -248,15 +254,16 @@ export const TaxonomyView = ({
 									style={{ left: box.x, top: box.y, width: BOX_W, height: BOX_H }}
 									className={`absolute flex items-center gap-1.5 rounded-md border px-2 text-left text-xs font-medium text-foreground shadow-sm transition-colors ${
 										isSelected
-											? 'border-primary bg-primary/15 ring-2 ring-primary/40'
-											: 'border-(--node-term) bg-(--node-term)/15 hover:bg-(--node-term)/25'
-									} ${stateOf(box.term) === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
+											? 'bg-primary/15 ring-2 ring-primary/40'
+											: 'bg-(--node-term)/15 hover:bg-(--node-term)/25'
+									} ${reviewBorder(state, isSelected ? 'border-primary' : 'border-(--node-term)')} ${state === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
 								>
 									<Icon
 										name={IconName.Terms}
 										className="h-3.5 w-3.5 shrink-0 text-(--node-term)"
 									/>
 									<span className="min-w-0 flex-1 truncate">{box.term.name}</span>
+									<ReviewStateMark state={state} />
 									{fromDocuments && (
 										<Icon
 											name={IconName.Copy}

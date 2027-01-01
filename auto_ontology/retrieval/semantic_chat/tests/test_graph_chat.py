@@ -67,7 +67,7 @@ def test_the_plan_is_told_when_to_ask_the_graph_and_how() -> None:
     )
     assert "type is one of Term, Acronym, Process, Step, Role, System" in told
     assert '"How many processes are there?" is count of Process.' in told
-    assert '"What does backorder mean?" is information.' in told
+    assert '"What does backorder mean?" is information when no passage' in told
     assert "graph or information: information answers what a term means" in told
     assert '"the returns process" is name "returns"' in told
     assert (

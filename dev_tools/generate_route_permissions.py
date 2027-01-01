@@ -41,12 +41,31 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
     "POST /api/graph/restore": ["checkpoint:restore"],
-    # Data owners and the system's owner: relate 1.5.0 cannot bound a statement's memory.
+    # Data owners and the system's owner: relate 1.7.0 cannot bound a statement's
+    # memory. The chat agent's statements are taken for any member who may chat
+    # (server/authz.py, permissions_for), which HWORKS-3744 accepts.
     "GET /api/graph/stores": ["cypher:query"],
     "POST /api/graph/query": ["cypher:query"],
     "POST /api/terms/bulk": ["catalog:edit"],
     "POST /api/commands/interpret": ["catalog:edit"],
     "POST /api/commands/apply": ["catalog:edit"],
+    # The chat agent's context files: a policy takes a Data owner, in the route.
+    "GET /api/context": ["catalog:read"],
+    "GET /api/context/file": ["catalog:read"],
+    "GET /api/context/tree": ["catalog:read"],
+    "GET /api/context/tree/file": ["catalog:read"],
+    "POST /api/context/file": ["catalog:edit"],
+    "DELETE /api/context/file": ["catalog:edit"],
+    "GET /api/context/review": ["catalog:edit"],
+    # What a command's Apply writes, which the chat agent writes for a member.
+    "POST /api/agent/operations": ["catalog:edit"],
+    "POST /api/agent/context": ["catalog:edit"],
+    # The member's word on a change the agent proposed, never the agent's.
+    "GET /api/agent/changes/{}": ["catalog:edit"],
+    "POST /api/agent/changes/{}/confirm": ["catalog:edit"],
+    "DELETE /api/agent/changes/{}": ["catalog:edit"],
+    # What the chat agent reads of the semantic layer, with the member's token.
+    "POST /api/agent/semantic": ["chat:use"],
     "POST /api/commands/cancel": ["catalog:edit"],
     "POST /api/commands/stop": ["catalog:edit"],
     # A member's own commands only: the routes read and clear the caller's.

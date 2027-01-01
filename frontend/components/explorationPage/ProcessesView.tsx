@@ -6,6 +6,11 @@ import { useId, useMemo, useState } from 'react';
 import { IconName } from '@/common/icons';
 import { CommandPanel } from '@/components/commands/CommandPanel';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
+import {
+	ReviewLegend,
+	reviewBorder,
+	ReviewStateMark,
+} from '@/components/documents/ReviewStateMark';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
 import { t } from '@/lib/i18n';
@@ -123,7 +128,7 @@ type Selection =
 	| { kind: 'rule'; ruleId: string };
 
 const CHIP =
-	'max-w-full truncate rounded-full border border-(--node-system)/50 bg-(--node-system)/15 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-(--node-system)/25';
+	'max-w-full truncate rounded-full border bg-(--node-system)/15 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-(--node-system)/25';
 
 type ProcessFlowProps = {
 	process: DocumentProcess;
@@ -171,24 +176,27 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 						>
 							<div className="flex h-full w-[128px] items-center border-r border-border px-3">
 								{lane.actor ? (
-									<button
-										type="button"
-										onClick={() =>
-											lane.actor &&
-											onSelect({
-												kind: 'actor',
-												actorKind: 'role',
-												actorId: lane.actor.id,
-											})
-										}
-										className={`text-left text-xs font-semibold text-(--node-role) hover:underline ${
-											lane.actor.state === ReviewState.Rejected
-												? 'line-through opacity-60'
-												: ''
-										}`}
-									>
-										{lane.name}
-									</button>
+									<div className="flex min-w-0 items-center gap-1">
+										<button
+											type="button"
+											onClick={() =>
+												lane.actor &&
+												onSelect({
+													kind: 'actor',
+													actorKind: 'role',
+													actorId: lane.actor.id,
+												})
+											}
+											className={`text-left text-xs font-semibold text-(--node-role) hover:underline ${
+												lane.actor.state === ReviewState.Rejected
+													? 'line-through opacity-60'
+													: ''
+											}`}
+										>
+											{lane.name}
+										</button>
+										<ReviewStateMark state={lane.actor.state} />
+									</div>
 								) : (
 									<span className="text-xs italic text-muted-foreground">
 										{lane.name}
@@ -243,10 +251,8 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 							key={step.id}
 							style={{ left: x, top: y, width: STEP_W, height: STEP_H }}
 							className={`absolute flex flex-col gap-1 rounded-md border bg-card p-2 shadow-sm ${
-								selectedId === step.id
-									? 'border-primary ring-2 ring-primary/40'
-									: 'border-input'
-							} ${step.state === ReviewState.Rejected ? 'opacity-60' : ''}`}
+								selectedId === step.id ? 'ring-2 ring-primary/40' : ''
+							} ${reviewBorder(step.state, selectedId === step.id ? 'border-primary' : 'border-input')} ${step.state === ReviewState.Rejected ? 'opacity-60' : ''}`}
 						>
 							<button
 								type="button"
@@ -264,12 +270,16 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 									{step.position}
 								</span>
 								<span
-									className={`line-clamp-5 text-xs text-foreground ${
+									className={`line-clamp-5 min-w-0 flex-1 text-xs text-foreground ${
 										step.state === ReviewState.Rejected ? 'line-through' : ''
 									}`}
 								>
 									{step.text}
 								</span>
+								<ReviewStateMark
+									state={step.state}
+									className="mt-0.5 h-3.5 w-3.5"
+								/>
 							</button>
 							{step.systems.length > 0 && (
 								<div className="flex min-w-0 flex-wrap gap-1 overflow-hidden">
@@ -284,13 +294,17 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 													actorId: system.id,
 												})
 											}
-											className={`${CHIP} ${
+											className={`${CHIP} inline-flex items-center gap-1 ${reviewBorder(system.state, 'border-(--node-system)/50')} ${
 												system.state === ReviewState.Rejected
 													? 'line-through opacity-60'
 													: ''
 											}`}
 										>
-											{system.name}
+											<span className="truncate">{system.name}</span>
+											<ReviewStateMark
+												state={system.state}
+												className="h-3 w-3"
+											/>
 										</button>
 									))}
 								</div>
@@ -533,6 +547,7 @@ export const ProcessesView = ({
 					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
 					aria-label={t('exploration.views.processes')}
 				>
+					{shown.length > 0 && <ReviewLegend />}
 					{shown.length === 0 && (
 						<p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
 							{t(

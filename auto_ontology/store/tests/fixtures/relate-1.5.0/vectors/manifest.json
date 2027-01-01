@@ -1,0 +1,125 @@
+{
+  "format_version": 5,
+  "next_node_id": 25,
+  "next_rel_id": 0,
+  "checkpoint_lsn": 8,
+  "commit_ts": 9,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-e0522593d9e92c9a492562a835772aec.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 25,
+      "bytes": 13359
+    }
+  ],
+  "rel_parts": [],
+  "bytes_per_node": 534.36,
+  "bytes_per_rel": 0.0,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "vector_database_name",
+      "label": "Vector",
+      "property": "database_name"
+    },
+    {
+      "name": "vector_id",
+      "label": "Vector",
+      "property": "id#RANGE#vector_id"
+    },
+    {
+      "name": "vector_store_id",
+      "label": "VectorStore",
+      "property": "id#RANGE#vector_store_id"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "vector_id",
+      "relationship": false,
+      "label": "Vector",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "vector_store_id",
+      "relationship": false,
+      "label": "VectorStore",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "vector_database_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Vector"
+        ],
+        "properties": [
+          "database_name"
+        ],
+        "with_properties": []
+      },
+      "vector_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Vector"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "vector_store_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "VectorStore"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "vector_database_name": {},
+      "vector_id": {},
+      "vector_store_id": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

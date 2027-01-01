@@ -27,12 +27,12 @@ describe('SettingsNav', () => {
 		expect(current.map((link) => link.textContent)).toEqual(['Tags']);
 	});
 
-	it('lists nothing for a Data scientist or an Observer', () => {
-		for (const me of [EDITOR, READER]) {
-			renderWithMe(<SettingsNav />, me);
-			expect(links()).toEqual([]);
-			cleanup();
-		}
+	it('lists Context for a Data scientist and nothing for an Observer', () => {
+		renderWithMe(<SettingsNav />, EDITOR);
+		expect(links()).toEqual(['Context']);
+		cleanup();
+		renderWithMe(<SettingsNav />, READER);
+		expect(links()).toEqual([]);
 	});
 
 	it('lists Cypher for the system owner as a Data scientist', () => {
@@ -42,7 +42,7 @@ describe('SettingsNav', () => {
 			permissions: [...EDITOR.permissions, Permission.CypherQuery],
 		};
 		renderWithMe(<SettingsNav />, owner);
-		expect(links()).toEqual(['Cypher']);
+		expect(links()).toEqual(['Context', 'Cypher']);
 	});
 
 	it('lists Cypher last for an admin', () => {

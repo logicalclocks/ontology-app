@@ -170,6 +170,7 @@
 	"common.settings.loadFailed": "Failed to load settings: {error}",
 	"common.settings.title": "Settings",
 	"common.settingsNav.agent": "Agent",
+	"common.settingsNav.context": "Context",
 	"common.settingsNav.cypher": "Cypher",
 	"common.settingsNav.label": "Settings sections",
 	"common.settingsNav.language": "Language",
